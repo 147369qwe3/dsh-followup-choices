@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Follow-up choices",
+    "description": "Adds an editable follow-up action to settled assistant replies that end in a clear question. Choose an explicitly stated answer or write your own, then insert it at the composer cursor. The plugin never sends automatically; review the draft before sending."
+  }
+}
