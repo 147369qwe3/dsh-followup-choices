@@ -77,6 +77,21 @@ window.__ModuleLoader__.load({
       return blocks.filter(b => b && b.kind === 'text').map(b => b.text || '').join('\n').trim();
     }
 
+    function isCurrentChoiceReply(chat, node) {
+      const seq = node && node.data && node.data.finalNode && node.data.finalNode.seq;
+      if (!Number.isInteger(seq)) return false;
+      const nodes = chat && chat.nodes;
+      if (!nodes || typeof nodes.values !== 'function') return false;
+      const assistantSeqs = Array.from(nodes.values())
+        .filter(item => item && item.kind === 'assistant' && item.data && item.data.finalNode)
+        .map(item => item.data.finalNode.seq);
+      if (!assistantSeqs.every(Number.isInteger) || Math.max(...assistantSeqs) !== seq) return false;
+      const history = chat.legacy && chat.legacy.nodes;
+      if (!Array.isArray(history)) return false;
+      return !history.some(item => item && (item.kind === 'user' || item.kind === 'steering') &&
+        (!Number.isInteger(item.seq) || item.seq > seq));
+    }
+
     function ChoiceAction(props) {
       const { messageId, sessionId, useChat, useInput, inputActions, t } = props;
       const text = (key, params) => typeof t === 'function' ? t(key, params) : (dictionaries.zh[key] || key);
@@ -91,12 +106,13 @@ window.__ModuleLoader__.load({
       const input = useInput(state => state);
       const match = React.useMemo(() => {
         if (!chat || !chat.nodes || typeof chat.nodes.values !== 'function') return undefined;
-        return chat.nodes.values().find(n => n && n.kind === 'assistant' && n.data && n.data.finalNode && n.data.finalNode.messageId === messageId);
+        return chat.nodes.values().find(n => n && n.kind === 'assistant' && n.data && n.data.finalNode &&
+          n.data.finalNode.messageId === messageId && isCurrentChoiceReply(chat, n));
       }, [chat, messageId]);
-      const parsed = match && match.kind === 'assistant' && match.data && match.data.status === 'settled' && match.data.finalNode && !match.data.finalNode.interrupted
+      const parsed = match && match.data.status === 'settled' && !match.data.finalNode.interrupted
         ? extractQuestion(contentText(match))
         : null;
-      const sourceKey = String(sessionId) + ':' + String(messageId);
+      const sourceKey = String(sessionId) + ':' + String(messageId) + ':' + String(match && match.data.finalNode.seq);
       const insertionRef = React.useRef(null);
       const openedSourceRef = React.useRef(null);
       const previousSourceRef = React.useRef(sourceKey);
