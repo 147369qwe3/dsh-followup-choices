@@ -6,10 +6,15 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./parser": "./parser.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "client.js", "cordis.patch.yml", "README.md", "locale/*.json", "icon.svg"],
+  "files": ["index.js", "client.js", "client.entry.js", "parser.js", "build-client.mjs", "cordis.patch.yml", "README.md", "locale/*.json", "icon.svg"],
+  "scripts": {
+    "build": "node build-client.mjs",
+    "test": "node --test test/parser.test.mjs test/client-bundle.test.mjs test/coverage.test.mjs"
+  },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
