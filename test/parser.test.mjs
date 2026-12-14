@@ -900,3 +900,29 @@ test('numbered option lists follow sibling instruction spellings, declaration he
     assert.deepEqual(parse(text+'\n\n'+prose)?.candidates||[], [], text);
   }
 });
+test('reply instructions keep a first-person header, read English verbs and Chinese ordinals, and span nested sub-bullets', () => {
+  // "你定，回 A 或 B 告诉我：" keeps 你定 as the named choice: the reply verb 回
+  // outranks the 定 in 你定, which would otherwise leave an empty clause.
+  assert.deepEqual(parse('你定，回 A 或 B 告诉我：\n\nA. 修复构建器\n\nB. 先暂停'),
+    { question: '你定', candidates: ['A', 'B'], prompt: true, origin: 'explicit-options' });
+  // An English instruction names the same markers; "or" is a word, not a label.
+  assert.deepEqual(parse('你定：\n\n1. rebuild the plugin\n\n2. stop and look\n\nReply 1 or 2.'),
+    { question: '你定：', candidates: ['1', '2'], prompt: true, origin: 'explicit-options' });
+  // A positional reply names the markers by order.
+  assert.deepEqual(parse('你定：\n\n1. 修复构建器\n\n2. 先暂停\n\n回复第一个或第二个。')?.candidates, ['1', '2']);
+  // Sub-bullets indented under an option belong to that option, not to a sibling,
+  // so the group keeps its two markers instead of turning every bullet into one.
+  const nested = '请挑一个：\n\n1. **方案一**：\n   - 不含新依赖\n   - 改动小\n\n2. **方案二**：\n   - 需要迁移\n\n请回复1或2。';
+  assert.deepEqual(parse(nested), { question: '请挑一个：', candidates: ['1', '2'], prompt: true, origin: 'explicit-options' });
+  // Reported or quoted instructions belong to whoever said them.
+  for (const head of ['他说，回 1 或 2 告诉他：', '原文如下：\n\n回 1 或 2。', '她在群里说，回 1 或 2：']) {
+    assert.deepEqual(parse(head + '\n\n1. 修复构建器\n\n2. 先暂停')?.candidates || [], [], head);
+  }
+});
+
+test('table options accept 选择 and 路径 column headers as labels', () => {
+  for (const column of ['选项', '方案', '档', '选择', '路径', '做法']) {
+    const table = '你挑一个：\n\n| ' + column + ' | 代价 |\n| --- | --- |\n| A | 小改 |\n| B | 大改 |\n\n请回复 A 或 B。';
+    assert.deepEqual(parse(table)?.candidates, ['A', 'B'], column);
+  }
+});

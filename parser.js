@@ -244,7 +244,7 @@ function tableOptions(lines, start) {
   const header = tableCells(lines[start]), divider = tableCells(lines[start + 1] || '');
   let end = start + 1;
   while (end < lines.length && lines[end].includes('|') && lines[end].trim()) end++;
-  if (!header || !divider || !/^(?:档|选项|方案)$/.test(header[0].replace(/^(\*|_)([^*_]+)\1$/, '$2'))
+  if (!header || !divider || !/^(?:档|选项|方案|选择|路径|做法)$/.test(header[0].replace(/^(\*|_)([^*_]+)\1$/, '$2'))
     || divider.length !== header.length || !divider.every(cell => /^:?-{3,}:?$/.test(cell))) return { end, options: [] };
   const rows = lines.slice(start + 2, end).map(tableCells);
   if (rows.length < 2 || rows.length > 8 || rows.some(row => !row || row.length !== header.length)) return { end, options: [] };
@@ -391,12 +391,22 @@ function parseInstructionLine(line, markers) {
   if (!line || /^[「“"'‘>`#*>]/.test(line)) return undefined;
   const sentence = line.split(/[。！？!?]/)[0].trim();
   if (!sentence || sentence.length > 60) return undefined;
-  if (!/(?:回复|回|选|挑|告诉|说|定|拍板)/.test(sentence)) return undefined;
-  const labels = sentence.match(/[A-Za-z0-9①-⑨]+/g) || [];
+  // A quoted or reported instruction belongs to whoever said it, not to this reply.
+  if (/(?:[他她它]|对方|别人|群里|同事|用户)[^\n。！？，,]{0,8}说|写道|原话|原文如下|引用/.test(sentence)) return undefined;
+  if (!/(?:回复|回|选|挑|告诉|说|定|拍板|reply|respond|choose|pick|use)/i.test(sentence)) return undefined;
+  // English verbs are words, not labels; Chinese ordinals name a position.
+  const spoken = sentence.replace(/\b(?:reply|respond|choose|pick|use|go with|take)\b/gi, ' ');
+  // Only single-character tokens can be item labels; a connective such as "or"
+  // is a word, not a marker, and must not turn an exact instruction into a mismatch.
+  const labels = (spoken.match(/[A-Za-z0-9①-⑨]+/g) || []).filter(token => token.length === 1);
+  if (!labels.length) {
+    const ordinals = spoken.match(/第(?:一|二|三|四|五|六|七|八|九|1|2|3|4|5|6|7|8|9)(?:个|项|条|种|方案|选项)?/g) || [];
+    if (ordinals.length === markers.length) return { labels: markers, clause: sentence };
+  }
   if (labels.length !== markers.length || labels.slice().sort().join('|') !== markers.slice().sort().join('|')) {
     // An explicit 回复/回 instruction naming other labels contradicts the list, so
     // the whole group stays out instead of falling back to its item bodies.
-    return /(?:回复|回)/.test(sentence) ? 'mismatch' : undefined;
+    return /(?:回复|回|reply|respond)/i.test(sentence) ? 'mismatch' : undefined;
   }
   return { labels: markers, clause: sentence };
 }
@@ -415,8 +425,18 @@ function replyInstruction(scan, group) {
   if (before) {
     // Only the clause from the instruction word on is dropped, so a header such as
     // "两条路，回 1 或 2 告诉我：" still names the choice as "两条路".
-    const verb = headerLine.search(/(?:回复|回|选|挑|告诉|说|定|拍板)/);
-    let rest = (verb < 0 ? '' : headerLine.slice(0, verb)).replace(/^[\s，,、：:；;]*(?:你|您|请|麻烦|直接|先|那么|那)?[\s，,、：:；;]*/, '');
+    // Strong reply verbs win over the 定 in "你定", so "你定，回 1 或 2 告诉我："
+    // still names the choice as "你定" instead of leaving an empty clause.
+    const verb = (() => {
+      for (const group of [/回复|回/, /拍板|选|挑|告诉|说/, /定/]) {
+        const at = headerLine.search(group);
+        if (at >= 0) return at;
+      }
+      return -1;
+    })();
+    // The leading address is kept: "你定，回 1 或 2" names the choice as "你定",
+    // so only the trailing address/adverb introduced by the instruction is dropped.
+    let rest = (verb < 0 ? '' : headerLine.slice(0, verb)).replace(/^[\s，,、：:；;]+/, '');
     // The address or adverb that introduced the instruction is not part of the
     // choice it names ("两条路，麻烦你选 1 或 2：" still reads as "两条路").
     for (;;) {
@@ -511,11 +531,18 @@ function extractOptionGroups(scan) {
     const raw = scan.raw.slice(start, end);
     const structural = raw.replace(/^(\s*(?:[-*]\s+)?(?:\d+|[A-Z]))[)）]/gm, (value, label) => label + ' ');
     const top = choiceStructure(structural), starts = [0];
-    if (row.kind === 'letter-list') for (const match of raw.matchAll(/\n\s*(?=(?:[-*]\s+)?[A-Z](?:\s*[（(]|[.．、:：)）]))/g)) starts.push(match.index + match[0].length);
+    // A line indented deeper than the group itself belongs to the item above it,
+    // as in a numbered option carrying its own sub-bullets; it is not a sibling.
+    const baseIndent = (firstLine.raw.match(/^\s*/) || [''])[0].length;
+    const nested = (pos) => ((raw.slice(0, pos).split('\n').at(-1) || '').match(/^\s*/)[0].length) > baseIndent;
+    if (row.kind === 'letter-list') for (const match of raw.matchAll(/\n\s*(?=(?:[-*]\s+)?[A-Z](?:\s*[（(]|[.．、:：)）]))/g)) {
+      const pos = match.index + match[0].length;
+      if (!nested(pos)) starts.push(pos);
+    }
     if (top) for (const n of top) {
       if (!/[;；\n]/.test(raw[n])) continue;
       const pos = n + 1 + raw.slice(n + 1).match(/^\s*/)[0].length;
-      if (!starts.includes(pos) && rowStructure(raw.slice(pos).split('\n')[0], start + pos)) starts.push(pos);
+      if (!nested(pos) && !starts.includes(pos) && rowStructure(raw.slice(pos).split('\n')[0], start + pos)) starts.push(pos);
     }
     starts.sort((a,b) => a-b);
     const items = starts.map((from,n) => {
