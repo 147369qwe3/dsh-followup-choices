@@ -1020,6 +1020,13 @@ test('plan, prefer, suggest and inline 二选一 frames name their own pair', ()
     ['先改代码、先补测试，二选一', ['先改代码', '先补测试']],
     ['要么先改代码，要么先补测试，你说', ['先改代码', '先补测试']],
     ['是先改代码还是先补测试，你说', ['先改代码', '先补测试']],
+    // Two clauses closed by an explicit ask name the pair without 还是/或者.
+    ['先改代码（A），再补测试（B），你选哪个？', ['先改代码', '再补测试']],
+    ['先改代码（A 方案），先补测试（B 方案），你说', ['先改代码', '先补测试']],
+    ['A 更稳妥，B 更快，你选哪个？', ['A', 'B']],
+    ['第一条 A，第二条 B，你走哪条？', ['A', 'B']],
+    ['方案 A 更稳妥，方案 B 更快，你定', ['A', 'B']],
+    ['前者先改代码，后者先补测试，你要哪个？', ['先改代码', '先补测试']],
   ]) {
     assert.deepEqual(parse(text)?.candidates, expected, text);
   }
@@ -1034,6 +1041,15 @@ test('plan, prefer, suggest and inline 二选一 frames name their own pair', ()
     '实施步骤：\n\nA. 先改代码\nB. 先补测试',
     '三条路，按顺序走：\n\n1. 先改代码\n2. 先补测试',
     '你用哪个浏览器？\n\nA. Chrome\nB. Edge']) {
+    assert.deepEqual(parse(text)?.candidates ?? [], [], text);
+  }
+  // A tag on its own line, an equals-tag, a checkbox list and a plain prose
+  // sentence with tags are not asks, so they stay closed.
+  for (const text of ['先改代码（A）\n先补测试（B）',
+    '先改代码 = A，先补测试 = B',
+    '- [A] 先改代码\n- [B] 先补测试',
+    '这版更稳妥（A），那版更快（B）',
+    '先改代码（A），再补测试（B），第三项先停（C），你选哪个？']) {
     assert.deepEqual(parse(text)?.candidates ?? [], [], text);
   }
 });

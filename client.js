@@ -306,6 +306,30 @@ window.__ModuleLoader__.load({
       const asks = segments.some(text => /^(?:你|您)?(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选|挑|点|定|倾向|偏|决定)\s*(?:哪个|哪一个|哪一条|哪一条路|哪项|哪样|哪一样|一个|一条)$/.test(text))
         || segments.some(text => /^(?:你|您)(?:来)?(?:说说|说|定|看着办|说了算|挑|选)(?:吧|了算)?[。.]?$/.test(text));
       if (branches.length >= 2 && asks) return validChoices(branches) ? branches : [];
+      // Two clauses closed by an explicit ask name the pair even without 还是/或者:
+      // 先改代码（A），再补测试（B），你选哪个？ and A 更稳妥，B 更快，你选哪个？. A
+      // trailing label (（A）, [B], = A, → B, —— C) is a tag, not part of the draft, and
+      // a clause that leads with its own label drafts just that label.
+      {
+        const askTail = /^(?:你|您)?(?:现在|接下来|这次|来)?\s*(?:更)?\s*(?:要|想|选|挑|点|定|决定|倾向|偏|走|用|说)\s*(?:哪(?:个|一个|一条)|哪(?:条|项|样)|定|说吧?)?[？?]?$/;
+        const stripLabel = text => {
+          const bare = String(text)
+            .replace(/\s*(?:[（(\[【]\s*(?:[A-Za-z0-9一二三四五六七八九十]{1,2})\s*(?:方案)?\s*[）)\]】]|[=＝]+\s*(?:[A-Za-z0-9一二三四五六七八九十]{1,2})|(?:→|->|——|—)\s*(?:[A-Za-z0-9一二三四五六七八九十]{1,2}))\s*$/, '')
+            .replace(/^\s*(?:前者|后者|第[一二]条|[一二]者)\s*/, '')
+            .trim();
+          const leading = bare.match(/^(?:方案|选项|做法|办法)?\s*[（(\[【]?\s*([A-Za-z0-9一二三四五六七八九])\s*[）)\]】]?\s+(?=\S)/);
+          return leading ? leading[1] : bare;
+        };
+        if (segments.length >= 3 && askTail.test(segments.at(-1))) {
+          const pair = segments.slice(0, -1);
+          // A run of three branches is a multi-branch question the pair reader must
+          // not answer for.
+          if (pair.length === 2) {
+            const values = pair.map(stripLabel);
+            if (values.every(text => isActionOption(text) || /^[A-Za-z0-9一二三四五六七八九]$/.test(text))) return validChoices(values) ? values : [];
+          }
+        }
+      }
       const parts = body.split(/\s*[，,]?\s*(?:还是|或者|或(?!许))\s*/);
       if (parts.length !== 2) return [];
       // The addressee and an explicit choose verb introduce the supplied
