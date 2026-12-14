@@ -984,6 +984,19 @@ test('plan, prefer, suggest and inline 二选一 frames name their own pair', ()
   assert.deepEqual(parse('你选一下：\n1. 先改代码\n2. 先补测试')?.candidates, ['先改代码', '先补测试']);
   assert.deepEqual(parse('先做哪个：改代码还是补测试？')?.candidates, ['改代码', '补测试']);
   assert.deepEqual(parse('先改代码，还是先补测试，你定？')?.candidates, ['先改代码', '先补测试']);
+  // A bare slash and a count prefix name the same pair; 扫 counts as an operation
+  // so 继续扫… / 先停… is a pair rather than prose.
+  for (const text of ['先改代码 / 先补测试，你挑。',
+    '先改代码 / 先补测试',
+    '两条：第一条，先改代码；第二条，先补测试。',
+    '两条路：一是先改代码，二是先补测试。']) {
+    assert.deepEqual(parse(text)?.candidates, ['先改代码', '先补测试'], text);
+  }
+  assert.deepEqual(parse('方案 A：继续扫写法；方案 B：先停。')?.candidates, ['继续扫写法', '先停']);
+  for (const text of ['红色 / 蓝色', '背景不足 / 数据偏差',
+    '两条：第一条，背景不足；第二条，数据偏差。']) {
+    assert.deepEqual(parse(text)?.candidates ?? [], [], text);
+  }
 });
 
 test('numbering markers and choice-headed numbered lists open as options', () => {

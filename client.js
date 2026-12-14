@@ -122,7 +122,7 @@ window.__ModuleLoader__.load({
 
     // Action vocabulary is shared by confirmations and natural alternatives. It
     // describes operations, never factual predicates such as 支持/需要/已经/是.
-    const ACTION = /^(?:(?:先|再|继续|接着|直接|顺手|重新|只|暂时|暂|不)\s*)*(?:把[^，,？?]{1,80}|按(?:这个|这两步|当前|上述|此)[^，,？?]{0,50}|继续|整理|合并|检查|跑|运行|执行|修复|修好|生成|导出|发送|删除|取消|保留|重试|补上|调整|修改|写|处理|清理|补充|统一|缩短|列|做|看|展开|停|提交|暂停|换成|确认计划|提出|告诉我)/;
+    const ACTION = /^(?:(?:先|再|继续|接着|直接|顺手|重新|只|暂时|暂|不)\s*)*(?:把[^，,？?]{1,80}|按(?:这个|这两步|当前|上述|此)[^，,？?]{0,50}|继续|整理|合并|检查|跑|扫|运行|执行|修复|修好|生成|导出|发送|删除|取消|保留|重试|补上|调整|修改|写|处理|清理|补充|统一|缩短|列|做|看|展开|停|提交|暂停|换成|确认计划|提出|告诉我)/;
     // Classify the question's speech act before any candidate branch runs. A
     // requested operation may itself contain 是否 or 选择; a following evaluation
     // predicate makes that a factual question rather than consent to execute it.
@@ -222,30 +222,40 @@ window.__ModuleLoader__.load({
       body => body.match(/^首选\s*(.{1,50}?)\s*[，,；;]\s*备选\s*(.{1,50}?)\s*[。.]?$/),
       body => body.match(/^(?:我)?建议\s*(.{1,50}?)\s*[，,]\s*(?:或者|还是|也可以|也可以考虑)\s*(.{1,50}?)\s*[。.]?$/),
       body => body.match(/^二选一\s*[：:]\s*(.{1,50}?)\s*[，,]\s*(?:还是|或者)\s*(.{1,50}?)\s*[。.]?$/),
+      body => body.match(/^(?:两条|两个选项|两条路|两种走法)\s*[：:]\s*第?一\s*条?\s*[，,：:]\s*(.{1,50}?)\s*[；;]\s*第?二\s*条?\s*[，,：:]\s*(.{1,50}?)\s*[。.]?$/),
+      // Two operations joined by a bare slash (先改代码 / 先补测试), a shape that also
+      // appears in paths, so both sides must read as operations and stay short.
+      body => body.replace(/[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/, '')
+        .replace(/[。.]\s*$/, '')
+        .match(/^([^/]{1,40}?)\s*\/\s*([^/]{1,40})$/),
     ];
     function frameChoices(body) {
-      for (const frame of ENUMERATION_FRAMES) {
-        const match = frame(body);
-        if (!match) continue;
-        // The labelled-plan reader captures both labels; equal labels name one plan,
-        // not a pair.
-        if (match.length === 5 && match[1] === match[3]) return [];
-        // A trailing hand-back frame (…，你定) names the addressee, not the branch.
-        const handBack = /[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/;
-        const values = (match.length === 5 ? [match[2], match[4]] : [match[1], match[2]])
-          .map(text => trimWrappedQuotes(text.trim().replace(handBack, '').trim()));
-        // A branch that spans a sentence boundary means the frame swallowed a second
-        // clause (二选一：提交，或者暂停。你说哪个，或者要不要先停着。); the follow-up
-        // ask owns those extra branches, so this reader must not answer for it.
-        if (values.some(text => /[。！!]/.test(text))) return null;
-        // A three-item run (一是…二是…三是…) has no two-option frame; leaving it
-        // closed is safer than swallowing the third item into the second option.
-        const thirdLabel = /(?:第?[一二三四五六七八九十][是、,，:：])|(?:(?:做法|方案|办法|思路|路径|选项|选择)[一二三四五六七八九十])/;
-        if (values.some(text => thirdLabel.test(text))) return [];
-        // A frame labels prose too (结论：一是背景不足，二是数据偏差), so both branches
-        // still have to read as operations before they may become drafts.
-        if (!values.every(isActionOption)) return [];
-        return validChoices(values) ? values : [];
+      // A count prefix names the same pair (两条路：一是…，二是…).
+      const stripped = body.replace(/^(?:两条|两个选项|两条路|两种走法)\s*[：:]\s*/, '');
+      for (const variant of stripped === body ? [body] : [body, stripped]) {
+        for (const frame of ENUMERATION_FRAMES) {
+          const match = frame(variant);
+          if (!match) continue;
+          // The labelled-plan reader captures both labels; equal labels name one plan,
+          // not a pair.
+          if (match.length === 5 && match[1] === match[3]) return [];
+          // A trailing hand-back frame (…，你定) names the addressee, not the branch.
+          const handBack = /[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/;
+          const values = (match.length === 5 ? [match[2], match[4]] : [match[1], match[2]])
+            .map(text => trimWrappedQuotes(text.trim().replace(handBack, '').trim()));
+          // A branch that spans a sentence boundary means the frame swallowed a second
+          // clause (二选一：提交，或者暂停。你说哪个，或者要不要先停着。); the follow-up
+          // ask owns those extra branches, so this reader must not answer for it.
+          if (values.some(text => /[。！!]/.test(text))) return null;
+          // A three-item run (一是…二是…三是…) has no two-option frame; leaving it
+          // closed is safer than swallowing the third item into the second option.
+          const thirdLabel = /(?:第?[一二三四五六七八九十][是、,，:：])|(?:(?:做法|方案|办法|思路|路径|选项|选择)[一二三四五六七八九十])/;
+          if (values.some(text => thirdLabel.test(text))) return [];
+          // A frame labels prose too (结论：一是背景不足，二是数据偏差), so both branches
+          // still have to read as operations before they may become drafts.
+          if (!values.every(isActionOption)) return [];
+          return validChoices(values) ? values : [];
+        }
       }
       return null;
     }
@@ -389,7 +399,7 @@ window.__ModuleLoader__.load({
       const source = conditionalSources(text, true).raw.trim(), top = choiceStructure(source);
       if (!top) return false;
       const predicate = source.split('').map((char, index) => top.has(index) ? char : ' ').join('');
-      const action = predicate.match(/^(?:(?:先|再|继续|接着|直接|顺手|重新|逐条|只|暂时|暂|不)\s*)*(修改|修复|修好|整理|合并|检查|跑|运行|执行|生成|导出|发送|删除|取消|保留|暂停|重试|补上|补|调整|解释|给|修|写|处理|清理|补充|统一|缩短|列|做|看|展开|提交|换成|收口|定位|等待|回|把|按|改|停|动|转)/);
+      const action = predicate.match(/^(?:(?:先|再|继续|接着|直接|顺手|重新|逐条|只|暂时|暂|不)\s*)*(修改|修复|修好|整理|合并|检查|跑|扫|运行|执行|生成|导出|发送|删除|取消|保留|暂停|重试|补上|补|调整|解释|给|修|写|处理|清理|补充|统一|缩短|列|做|看|展开|提交|换成|收口|定位|等待|回|把|按|改|停|动|转)/);
       if (!action) return false;
       const object = predicate.slice(action[0].length);
       // 是否 is an object only when governed by an explicit checking operation.
