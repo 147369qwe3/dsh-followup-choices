@@ -796,15 +796,18 @@ function resolveChoiceRequests(scan) {
     // their proof rules, the list must close the message so a mid-text outline stays
     // closed, and an information question in front still disqualifies the group.
     if (!owner && group.kind === 'letter-list' && group.items.length <= 3 && !scan.masked.slice(group.span.end).trim()) {
-      const above = scan.masked.slice(0, group.span.start).split(/\n\s*\n/).at(-1) ?? '';
-      const paragraph = above.trim();
+      // Markdown puts a blank line between the question and its list, so trim the
+      // separator first; otherwise the last segment is empty and no question is seen.
+      const above = scan.masked.slice(0, group.span.start).replace(/\s+$/, '');
+      const segment = above.split(/\n\s*\n/).at(-1) ?? '';
+      const paragraph = segment.trim();
       // The question has to ask which branch to take, not what a fact is: 哪条／哪个／
       // 哪种／怎么走 name a branch, while 在哪／是否／什么时候 ask for information.
       const asks = /[？?]\s*$/.test(paragraph) && /哪(?:条|个|种|样|边|一种)|怎么走|二选一/.test(paragraph);
       // Each branch only has to carry text; the information-question test above
       // already rejects a fact answer (这个文件在哪？A. src／B. test).
       const readable = group.items.every(item => Boolean(item.body.trim()));
-      if (asks && readable && !isInformationQuestion(paragraph)) owner = { question: choiceDisplay(paragraph).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, ''), span: { start: Math.max(0, group.span.start - above.length), end: group.span.start } };
+      if (asks && readable && !isInformationQuestion(paragraph)) owner = { question: choiceDisplay(paragraph).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, ''), span: { start: Math.max(0, above.length - segment.length), end: group.span.start } };
     }
     if (!owner) continue;
     if (owner.span.end<=group.span.start && scan.raw.slice(owner.span.end,group.span.start).split('\n').some(line=>line.trim() && !/^(?:可选|回答选项|选择项)/.test(line.trim()) && !/^\*{1,2}$/.test(line.trim()))) continue;

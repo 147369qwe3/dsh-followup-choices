@@ -1005,10 +1005,14 @@ test('plan, prefer, suggest and inline 二选一 frames name their own pair', ()
     ['先做哪个？\nA. 改代码\nB. 补测试\nC. 先写文档', ['A', 'B', 'C']],
     ['用哪种导出？\nA. PDF\nB. Word', ['A', 'B']],
     ['这两条怎么走？\nA. 先改代码\nB. 先补测试', ['A', 'B']],
+    // Markdown separates the question from its list with a blank line.
+    ['这两条走哪条？\n\nA. 先改代码\nB. 先补测试', ['A', 'B']],
+    ['一。\n\n二。\n\n这两条走哪条线？\n\nA. 接着扫剩下的写法\nB. 先停，明天再说', ['A', 'B']],
   ]) {
     assert.deepEqual(parse(text)?.candidates, expected, text);
   }
   for (const text of ['这个文件在哪？\nA. src\nB. test',
+    '这个文件在哪？\n\nA. src\nB. test',
     '你用 Windows 还是 Mac？\nA. Windows\nB. Mac',
     '计划如下：\nA. 先改代码\nB. 先补测试',
     'A. 先改代码\nB. 先补测试',
