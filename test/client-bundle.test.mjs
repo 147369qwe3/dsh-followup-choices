@@ -245,6 +245,23 @@ test('bundle renders general confirmations and natural alternatives as draft-onl
   assertDraftButtons('你希望先做哪一项？\n1）检查\n2）修复\n\n选好后继续。', ['检查', '修复']);
 });
 
+test('bundle renders a numbered path list when the reply asks for 1 or 2', () => {
+  // Field report 2026-12-14: 「两条路，你挑一条：」 used a counter the intent did
+  // not know, and the instruction 「你回一个「1」或「2」」 used the short verb with a
+  // filler and quoted labels, so this reply produced no card at all.
+  const numberedPaths = `两条路，你挑一条：
+
+1. **你点一遍，我出清单**：验收负责人给你一张「填哪个框、填什么值、点哪个按钮、应该看到什么」的表，你在界面上照做，截图贴回来；5 分钟能完事，证据最硬。
+
+2. **我走后端，标清楚**：我在后端调用同一条计算链路，把结果和草稿写进 试用草稿/，验收报告里明写「非界面操作，界面只做了可达性核查」。省你的事，但严格说不是界面验收。
+
+你回一个「1」或「2」就行。我这边先把不依赖界面的部分推着走：A2 候选回源原 PDF、草稿目录可用性、参数冻结。`;
+  assertDraftButtons(numberedPaths, ['1', '2']);
+  assertDraftButtons('你挑一条：\n\n1. 修复构建器\n\n2. 先暂停\n\n请回复「1」或「2」。', ['1', '2']);
+  // Without an adjacent reply instruction an unknown-intent list still draws nothing.
+  assertDraftButtons('你挑一条：\n\n1. 你点一遍，我出清单\n\n2. 我走后端，标清楚', []);
+});
+
 test('bundle repair preserves negative constraints and confirmation scope', () => {
   assertDraftButtons('要我不删除备份，只清理临时文件吗？', ['不删除备份，只清理临时文件', '暂不执行']);
   assertDraftButtons('如果备份失败，要我不删除原文件吗？', ['如果备份失败，不删除原文件', '暂不执行']);

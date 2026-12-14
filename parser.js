@@ -370,7 +370,7 @@ const CHOICE_SLOTS = {
   polite: '(?:(?:请|麻烦|劳烦)[，,\\s]*)*',
   subject: '(?:(?:由)?[你您](?:来)?|请(?:你|您)?|麻烦(?:你|您)?)',
   core: '(?:选择|挑选|点选|决定|选定|选|挑|点|定)',
-  object: '(?:哪(?:一)?(?:个|项|条|种|步|档|份)|一个|其一|这些方案|接下来执行哪一步)',
+  object: '(?:哪(?:一)?(?:个|项|条|种|步|档|份)|一(?:个|条)|其一|这些方案|接下来执行哪一步)',
 };
 function choiceIntent(text) {
   const question = choiceDisplay(text).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, '').trim(), { time, polite, subject, core, object } = CHOICE_SLOTS;
@@ -569,8 +569,12 @@ function resolveChoiceRequests(scan) {
     if (owners.length > 1) { const real = owners.filter(intent=>!intent.declaration); owners = real.length===1 ? real : []; }
     if (!owners.length) requests.diagnostics.reasons.push('ambiguous-or-unowned');
     let owner = owners[0];
-    const instruction = scan.masked.slice(group.span.end).match(/^\s*(?:(?:请)?(?:你|您)?|麻烦(?:你|您)?)回复\s*([A-Z0-9](?:\s*(?:或|、|\/|和)\s*[A-Z0-9]){1,7})[。.]?/);
-    const encoding = instruction?.[1].split(/\s*(?:或|、|\/|和)\s*/);
+    // A reply instruction is read from the raw text because quote characters
+    // around the labels are blanked out of scan.masked. The match stays anchored at
+    // the start of the tail, so a quoted instruction ("“请回复…”) cannot switch
+    // a group to labels, and the labels must still equal the group markers.
+    const instruction = scan.raw.slice(group.span.end,group.span.end+MAX_QUESTION_LENGTH).match(/^\s*(?:(?:请|麻烦)?(?:你|您)?)?(?:回复|回)\s*(?:一个|一下|任意一个)?\s*[「“"'']?([A-Z0-9](?:\s*[」”"'']?\s*(?:或|、|\/|和|还是)\s*[「“"'']?[A-Z0-9]){1,7})[」”"'']?[。.]?/);
+    const encoding = instruction?.[1].match(/[A-Z0-9]/g);
     if (encoding && encoding.join('|') !== group.items.map(item=>item.marker).join('|')) continue;
     if (owner?.declaration) {
       const adjacent=questionSegments(scan.masked).filter(q=>q.end<=owner.span.start && /^\s*$/.test(scan.masked.slice(q.end,owner.span.start)) || q.index>=group.span.end && /^\s*$/.test(scan.masked.slice(group.span.end,q.index)));

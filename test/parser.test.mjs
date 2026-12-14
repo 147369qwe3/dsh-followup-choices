@@ -850,3 +850,25 @@ test('numeric draft policy requires action or nominal proof instead of unknown f
   }
   console.log('NUMERIC POLICY REPAIR PARSER '+JSON.stringify({positive,negative,FN:0,FP:0,semanticDamage:0}));
 });
+
+test('numbered path list accepts a 挑一条 header and a quoted short reply instruction',()=>{
+  const paths = '两条路，你挑一条：\n\n1. **你点一遍，我出清单**：验收负责人给你一张「填哪个框、填什么值、点哪个按钮、应该看到什么」的表，你在界面上照做，截图贴回来；5 分钟能完事，证据最硬。\n\n2. **我走后端，标清楚**：我在后端调用同一条计算链路，把结果和草稿写进 试用草稿/，验收报告里明写「非界面操作，界面只做了可达性核查」。省你的事，但严格说不是界面验收。\n\n你回一个「1」或「2」就行。我这边先把不依赖界面的部分推着走：A2 候选回源原 PDF、草稿目录可用性、参数冻结。';
+  assert.deepEqual(parse(paths),{question:'两条路，你挑一条：',candidates:['1','2'],prompt:true,origin:'explicit-options'});
+  // 挑一条 is a counter like 挑一个; both spellings name the same choice intent.
+  for (const head of ['你挑一条：','你挑一个：','你选一条：','两条路，你挑一条：','你点一条：']) {
+    assert.deepEqual(parse(head+'\n\n1. 修复构建器\n\n2. 先暂停\n\n请回复1或2。')?.candidates,[ '1','2' ],head);
+  }
+  // The instruction may use 回, a filler counter, or wrapping quotes around the labels.
+  for (const tail of ['请回复1或2。','请回复「1」或「2」。','你回一个「1」或「2」就行。','回一下1或2即可。','麻烦回复1、2。']) {
+    assert.deepEqual(parse('你定：\n\n1. 修复构建器\n\n2. 先暂停\n\n'+tail)?.candidates,['1','2'],tail);
+  }
+  // Labels must still equal the markers, and a quoted, quoted-block, fenced or
+  // example copy of the instruction must not turn the list into label replies:
+  // those keep the action bodies they had before this change.
+  for (const text of ['“请回复1或2。”','> 请回复1或2。','示例：\n请回复1或2。','\x60请回复1或2\x60']) {
+    assert.deepEqual(parse('你定：\n\n1. 修复构建器\n\n2. 先暂停\n\n'+text)?.candidates,['修复构建器','先暂停'],text);
+  }
+  for (const text of ['你定：\n\n1. 修复构建器\n\n2. 先暂停\n\n请回复3或4。','你挑一条路：\n\n1. 修复构建器\n\n2. 先暂停\n\n请回复1或2。']) {
+    assert.deepEqual(parse(text)?.candidates||[], [], text);
+  }
+});
