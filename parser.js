@@ -225,14 +225,14 @@ function naturalChoices(question) {
     .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|倾向|偏|用|定|决定)?\s*/, '')
     .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
   let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '');
-  // A preference verb asks which of the two named modes the user wants, so the
-// pair is a supplied alternative even when both sides are bare nouns. 选/挑 are
-// deliberately absent: a bare-noun pair behind them may just as well be report
-// items (你选图片还是表格), and only a named operation opens that gate.
+  // A choose or preference verb asks which of the two named things the user
+  // wants, so the pair is a supplied alternative even when both sides are bare
+  // nouns (你选图片还是表格). The 20-character cap and the rejection of 哪个/哪一
+  // keep an unresolved question (你更倾向于哪个方案，还是先等等) out.
   // Brackets are removed before trimWrappedQuotes, which strips any trailing
   // bracket character on its own and would leave 实时同步（代价小 unbalanced.
-  const preference = /^(?:另外[，,]\s*)?(?:这次|这部分)?\s*(?:你|您)?(?:现在|接下来|这次)?\s*(?:更)?\s*(?:倾向于?|偏好|中意|喜欢)\s*\S/.test(parts[0].trim());
-  if (preference) {
+  const addressed = /^(?:另外[，,]\s*)?(?:这次|这部分)?\s*(?:你|您)?(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|点|定|倾向|偏|决定)\s*\S/.test(parts[0].trim());
+  if (addressed) {
     const bare = text => String(text).replace(/[（(][^（()）]*[）)]/g, ' ').replace(/\s+/g, ' ').trim();
     const strippedLeft = bare(left), strippedRight = bare(right);
     if (strippedLeft && strippedRight) { left = strippedLeft; right = strippedRight; }
@@ -250,7 +250,7 @@ function naturalChoices(question) {
   // noun. isActionOption admits verbs the picker list uses but ACTION omits
   // (改…, 按…), so 改单模型重跑还是按原方式重试 is a supplied pair.
   const short = text => Boolean(text) && text.length <= 24 && !/[？?。！!]|哪个|哪一|哪条|哪项/.test(text);
-  if (!ACTION.test(left) && !isActionOption(left) && !output && !(preference && short(left) && short(right))) return [];
+  if (!ACTION.test(left) && !isActionOption(left) && !output && !(addressed && short(left) && short(right))) return [];
   const values = [left, right].map(trimWrappedQuotes);
   return validChoices(values) ? values : [];
 }
@@ -509,6 +509,7 @@ function optionGroup(kind, items, start, end, valid = true) {
   const identities = items.map(item => item.marker);
   valid = valid && items.length >= 2 && items.length <= 8 && items.every(item => item.body != null);
   if (kind === 'decimal-list') valid = valid && identities.every((v, n) => v === String(n + 1));
+  if (kind === 'cjk-list') valid = valid && identities.every((v, n) => v === '一二三四五六七八九十'[n]);
   if (kind === 'circled-list') valid = valid && identities.every((v, n) => v === '①②③④⑤⑥⑦⑧'[n]);
   if (kind !== 'bullet-list') valid = valid && new Set(identities).size === items.length;
   return { kind, span: { start, end }, items, valid, reason: valid ? '' : 'invalid' };
@@ -524,8 +525,11 @@ function rowStructure(raw, start, order = 0) {
   let match, marker, body, kind, valid = true;
   if (label) { marker = label; body = text; kind = 'letter-list'; }
   else if (/^(?:[-*]\s+)?[A-Z](?:\s*[（(]|[.．、:：)）])/.test(text)) { marker = text.replace(/^[-*]\s+/, '')[0]; body = ''; kind = 'letter-list'; valid = false; }
-  else if ((match = text.match(/^(?:[-*]\s+)?(\d+)[.．、:：)）]\s*([\s\S]*)$/))) { marker = match[1]; body = match[2]; kind = 'decimal-list'; }
+  // Numbered markers accept a leading bracket and fullwidth digits: （1）, (1),
+  // １．and 1、 all name the same label, so the marker is normalized to ASCII.
+  else if ((match = text.match(/^(?:[-*]\s+)?(?:[（(]\s*)?([0-9０-９]+)\s*[.．、:：)）]\s*([\s\S]*)$/))) { marker = match[1].replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10)); body = match[2]; kind = 'decimal-list'; }
   else if ((match = text.match(/^([①-⑨])\s*([\s\S]*)$/))) { marker = match[1]; body = match[2]; kind = 'circled-list'; }
+  else if ((match = text.match(/^(?:[-*]\s+)?([一二三四五六七八九十])\s*[、.．)）]\s*([\s\S]*)$/))) { marker = match[1]; body = match[2]; kind = 'cjk-list'; }
   else if ((match = text.match(/^[-*]\s+([\s\S]*)$/))) { marker = null; body = match[1]; kind = 'bullet-list'; }
   else return null;
   const bodyIndex = text.length - body.length, from = leading + bodyIndex, to = from + body.length;
@@ -723,11 +727,18 @@ function resolveChoiceRequests(scan) {
     // Unencoded numeric/bullet lists use the same proof rule. Mixed intent or
     // unknown items cannot silently change a whole group's drafts to numbers.
     // A declared option list (二选一/可选项/备选方案) names its own items as
-    // options, so prose items still answer it with their markers.
-    const declaredOptions = Boolean(owner?.declaration) && group.kind==='decimal-list';
-    if (!encoding && (group.kind==='decimal-list' || group.kind==='bullet-list') && !actionItems && !nominalItems && !declaredOptions) continue;
-    if ((group.kind==='decimal-list' || group.kind==='bullet-list') && group.items.some(item=>ACTION.test(choiceDisplay(item.body)) && !isActionOption(item.body))) continue;
-    const policy=encoding || declaredOptions || group.kind==='letter-list' || group.kind==='pipe-table' || group.kind==='decimal-list' && nominalItems ? 'label-response' : group.kind==='bullet-list' && /定[:：]$/.test(owner.question) ? 'action-title' : 'action-body';
+    // options, so prose items still answer it with their markers. A numbered
+    // list headed by a choice question (你选哪个：) says the same thing about
+    // itself: the numbers are the answer, even when the items are prose.
+    const numbered = group.kind==='decimal-list' || group.kind==='cjk-list';
+    const declaredOptions = Boolean(owner?.declaration) && numbered;
+    // A numbered list headed by a choice question passes the proof gate even when
+    // its items are prose; the drafts stay complete bodies, because the header
+    // asks which way to go rather than for a number.
+    const headedOptions = numbered && Boolean(owner) && isListChoiceRequest(owner.question);
+    if (!encoding && (numbered || group.kind==='bullet-list') && !actionItems && !nominalItems && !declaredOptions && !headedOptions) continue;
+    if ((numbered || group.kind==='bullet-list') && group.items.some(item=>ACTION.test(choiceDisplay(item.body)) && !isActionOption(item.body))) continue;
+    const policy=encoding || declaredOptions || group.kind==='letter-list' || group.kind==='pipe-table' || numbered && nominalItems ? 'label-response' : group.kind==='bullet-list' && /定[:：]$/.test(owner.question) ? 'action-title' : 'action-body';
     group.draftPolicy=policy;
     const candidates=group.items.map(item=>{
       const body=item.body.replace(/[;；。.]\s*$/,'').trim();

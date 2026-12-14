@@ -262,8 +262,12 @@ test('bundle renders a numbered path list when the reply asks for 1 or 2', () =>
   // header needs none at all; both still render a card in the dock.
   assertDraftButtons('两条路，回 1 或 2 告诉我：\n\n1. **你点一遍，我出清单**：说明。\n\n2. **我走后端，标清楚**：说明。', ['1', '2']);
   assertDraftButtons('可选项：\n\n1. **你点一遍，我出清单**：说明。\n\n2. **我走后端，标清楚**：说明。', ['1', '2']);
-  // Without an adjacent reply instruction an unknown-intent list still draws nothing.
-  assertDraftButtons('你挑一条：\n\n1. 你点一遍，我出清单\n\n2. 我走后端，标清楚', []);
+  // A choice-headed numbered list proves itself even without an instruction: the
+  // header asks which way to go, so the prose items become the drafts.
+  assertDraftButtons('你挑一条：\n\n1. 你点一遍，我出清单\n\n2. 我走后端，标清楚',
+    ['你点一遍，我出清单', '我走后端，标清楚']);
+  // A plain list header is not a choice, so an unknown-intent list still draws nothing.
+  assertDraftButtons('清单：\n\n1. 你点一遍，我出清单\n\n2. 我走后端，标清楚', []);
 });
 
 test('bundle repair preserves negative constraints and confirmation scope', () => {
@@ -279,13 +283,13 @@ test('bundle repair preserves negative constraints and confirmation scope', () =
 test('bundle repair rejects factual judgments, personal lists and prohibited literal replies', () => {
   const { plugin, render } = loadClient(), { Component } = applyClient(plugin);
   for (const text of ['你住在北京吗？\nA. 是\nB. 不是', '要我删除备份是否安全？', '使用红色还是蓝色表示什么含义？', '选择删除还是保留有什么区别？', '不需要回复‘继续’即可', '别回复‘继续’即可', '禁止回复‘继续’即可', '你现在用 Windows 还是 macOS？',
-    // A bare noun pair after a choose verb names no operation, so it stays
-    // conservative rather than offering 图片/表格 as drafts.
-    '你选图片还是表格？']) {
+    '你选哪个文件夹？']) {
     const scenario = propsFor(text);
     assert.equal(render(Component, scenario.props), null, text);
     assert.deepEqual(scenario.calls, []);
   }
+  // A bare noun pair after a choose verb now offers both nouns as drafts.
+  assertDraftButtons('你选图片还是表格？', ['图片', '表格']);
   assertDraftButtons('如果确认无误，回复‘选择红色’即可', ['选择红色']);
 });
 

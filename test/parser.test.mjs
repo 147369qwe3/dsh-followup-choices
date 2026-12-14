@@ -588,9 +588,11 @@ test('repair: explicit choose verbs supply alternatives without the verb or quot
     ['你选改单模型重跑还是按原方式重试？', ['改单模型重跑', '按原方式重试']],
     ['改单模型重跑还是按原方式重试？', ['改单模型重跑', '按原方式重试']],
     ['你要处理图片还是表格？', ['处理图片', '处理表格']],
+    // The user asked for bare noun pairs behind a choose verb to open as well.
+    ['你选图片还是表格？', ['图片', '表格']],
   ]) assert.deepEqual(parse(text).candidates, candidates, text);
-  // A bare noun pair still names no operation, and the closed tier grammar stays intact.
-  for (const text of ['你选图片还是表格？', '你选哪个文件夹？']) assert.equal(hasChoices(parse(text)), false, text);
+  // The closed tier grammar stays intact: naming no pair, it stays a question.
+  for (const text of ['你选哪个文件夹？']) assert.equal(hasChoices(parse(text)), false, text);
 });
 
 test('repair: prospective viewing choices and trailing quotes stay actionable', () => {
@@ -934,6 +936,22 @@ test('inline 要么 pairs and instruction-only headers supply alternatives', () 
   assert.equal(parse('| 做法 | 代价 |\n| --- | --- |\n| A | 小改 |\n| B | 大改 |'), null);
 });
 
+test('numbering markers and choice-headed numbered lists open as options', () => {
+  // 汉字序号, bracketed numbers and fullwidth digits are all list markers.
+  assert.deepEqual(parse('你选哪个：\n一、修复日志\n二、手动处理\n三、先停')?.candidates,
+    ['修复日志', '手动处理', '先停']);
+  assert.deepEqual(parse('你定：\n（1）接着改构建器\n（2）先停')?.candidates, ['接着改构建器', '先停']);
+  assert.deepEqual(parse('你选哪个：\n１．修复日志\n２．手动处理')?.candidates, ['修复日志', '手动处理']);
+  // A declared option list answers with its markers, as 一/二.
+  assert.deepEqual(parse('两选一：\n一、接着改构建器\n二、先停')?.candidates, ['一', '二']);
+  // A report outline and a plain list header stay closed even with the new markers.
+  for (const text of ['报告：\n一、背景\n二、方法\n三、结论',
+    '清单：\n1. 你点一遍，我出清单\n2. 我走后端，标清楚',
+    '这三条路：\n1. 先在本地跑一遍\n2. 再推到远端\n3. 最后收口']) {
+    assert.deepEqual(parse(text)?.candidates ?? [], [], text);
+  }
+});
+
 test('multi-branch, semicolon and prefer-phrased pairs supply their options', () => {
   // Three branches split by 逗号, with a leading clause up to the colon.
   assert.deepEqual(parse('这里三条路：要么实时同步，要么定时批量，要么手动整理，你选哪个？')?.candidates,
@@ -942,9 +960,10 @@ test('multi-branch, semicolon and prefer-phrased pairs supply their options', ()
   assert.deepEqual(parse('要么实时同步；要么定时批量，你挑哪个？')?.candidates, ['实时同步', '定时批量']);
   // 倾向 asks for a preference between two named modes, so bare nouns qualify.
   assert.deepEqual(parse('你更倾向实时同步，还是定时批量？')?.candidates, ['实时同步', '定时批量']);
-  // Behind 选/挑 a bare noun pair may still be report items, so it stays closed.
-  assert.deepEqual(parse('你选图片还是表格？')?.candidates, []);
-  assert.deepEqual(parse('你选实时同步（代价小）还是定时批量（省事）？')?.candidates, []);
+  // Behind 选/挑 a bare noun pair is a supplied alternative too.
+  assert.deepEqual(parse('你选图片还是表格？')?.candidates, ['图片', '表格']);
+  assert.deepEqual(parse('你选实时同步（代价小）还是定时批量（省事）？')?.candidates,
+    ['实时同步', '定时批量']);
   // English frames that name the pair.
   assert.deepEqual(parse('Which do you prefer: the quick sync or the batch mode?')?.candidates,
     ['the quick sync', 'the batch mode']);
