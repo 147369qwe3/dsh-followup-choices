@@ -936,6 +936,31 @@ test('inline 要么 pairs and instruction-only headers supply alternatives', () 
   assert.equal(parse('| 做法 | 代价 |\n| --- | --- |\n| A | 小改 |\n| B | 大改 |'), null);
 });
 
+test('enumeration frames and bracketed letter markers supply their own pair', () => {
+  for (const text of ['你可以先改代码，也可以先补测试。',
+    '一是先改代码，二是先补测试。',
+    '第一，先改代码；第二，先补测试。',
+    '做法一：先改代码；做法二：先补测试。']) {
+    assert.deepEqual(parse(text)?.candidates, ['先改代码', '先补测试'], text);
+  }
+  // A bracketed letter is a marker, in either case.
+  assert.deepEqual(parse('你选一个：\n（A）先改代码\n（B）先补测试')?.candidates, ['A', 'B']);
+  assert.deepEqual(parse('你选一个：\n（a）先改代码\n（b）先补测试')?.candidates, ['a', 'b']);
+  // An explicit choose verb may head three branches.
+  for (const join of ['，还是', '，或者']) {
+    assert.deepEqual(parse(`你选先改代码${join}先补测试${join}先停？`)?.candidates,
+      ['先改代码', '先补测试', '先停']);
+  }
+  // The same frames over prose stay closed.
+  for (const text of ['这个方法可以节省时间，也可能会增加风险。',
+    '结论：一是背景不足，二是数据偏差。',
+    '那（1）和（2）分别是什么？',
+    '一是先看文档，二是先跑验证，三是先问人。',
+    '做法一：先跑测试；做法二：先写代码；做法三：先停。']) {
+    assert.deepEqual(parse(text)?.candidates ?? [], [], text);
+  }
+});
+
 test('numbering markers and choice-headed numbered lists open as options', () => {
   // 汉字序号, bracketed numbers and fullwidth digits are all list markers.
   assert.deepEqual(parse('你选哪个：\n一、修复日志\n二、手动处理\n三、先停')?.candidates,

@@ -200,16 +200,52 @@ function questionSegments(source) {
 function validChoices(values) {
   return values.length >= 2 && values.length <= 8 && values.every(value => value && value.length <= 160) && new Set(values).size === values.length;
 }
+// Four everyday enumeration frames name both branches themselves: 你可以…也可以…,
+// 一是…二是…, 第一，…；第二，… and 做法一：…；做法二：…. The frame replaces the
+// closing choice question, so no trailing 你选哪个 is required.
+const ENUMERATION_LABELS = '(?:做法|方案|办法|思路|路径|选项|选择)';
+const ENUMERATION_FRAMES = [
+  /^(?:你|您)?(?:也)?(?:可以|可)\s*(.{1,40}?)\s*[，,]\s*(?:也|还)(?:可以|可|能)\s*(.{1,40}?)\s*[。.]?$/,
+  /^第?[一1][是、,，:：]\s*(.{1,40}?)\s*[，,；;]\s*第?[二2][是、,，:：]\s*(.{1,40}?)\s*[。.]?$/,
+  /^第一\s*[，,：:]\s*(.{1,40}?)\s*[；;]\s*第二\s*[，,：:]\s*(.{1,40}?)\s*[。.]?$/,
+  new RegExp(`^${ENUMERATION_LABELS}一\\s*[：:]\\s*(.{1,40}?)\\s*[；;]\\s*${ENUMERATION_LABELS}二\\s*[：:]\\s*(.{1,40}?)\\s*[。.]?$`),
+];
+function frameChoices(body) {
+  for (const pattern of ENUMERATION_FRAMES) {
+    const match = body.match(pattern);
+    if (!match) continue;
+    const values = [match[1], match[2]].map(text => trimWrappedQuotes(text.trim()));
+    // A three-item run (一是…二是…三是…) has no two-option frame; leaving it
+    // closed is safer than swallowing the third item into the second option.
+    const thirdLabel = /(?:第?[一二三四五六七八九十][是、,，:：])|(?:(?:做法|方案|办法|思路|路径|选项|选择)[一二三四五六七八九十])/;
+    if (values.some(text => thirdLabel.test(text))) return [];
+    // A frame labels prose too (结论：一是背景不足，二是数据偏差), so both branches
+    // still have to read as operations before they may become drafts.
+    if (!values.every(isActionOption)) return [];
+    return validChoices(values) ? values : [];
+  }
+  return null;
+}
 function naturalChoices(question) {
   const body = question.replace(/[？?]$/, '').replace(/[吗么]$/, '').trim();
   if (/^(?:你已经|你(?:现在|目前|平时)?用\s|为什么|是否所有)|难道/.test(body)) return [];
   const legacy = extractCandidates(body);
   if (legacy.length) return legacy;
+  const framed = frameChoices(body);
+  if (framed) return framed;
   // A leading clause may introduce the pair ("这里两条路：要么A，要么B"), the pair
   // may carry more than two branches, and branches may be split by 分号 or 顿号.
   // The closing choice question is what turns them into supplied alternatives, so
   // it is required; report prose with 要么…要么… never ends with one.
   const segments = body.split(/\s*[，,；;、]\s*/).map(text => text.trim()).filter(Boolean);
+  // An explicit choose verb may head a run of three or more branches
+  // (你选先改代码、先补测试，还是先停); the verb owns the question, not an option.
+  const headed = segments[0].match(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|点|定|决定)\s*(.+)$/);
+  if (headed && segments.length >= 3) {
+    const values = [headed[1], ...segments.slice(1).map(text => text.replace(/^(?:要么|或者|还是)\s*/, ''))]
+      .map(text => trimWrappedQuotes(text.replace(/[。.]$/, '').trim()));
+    if (values.length >= 2 && values.every(isActionOption)) return validChoices(values) ? values : [];
+  }
   const branches = segments.map(text => text.replace(/^[^：:]{0,20}[：:]\s*/, ''))
     .filter(text => /^(?:要么|或者)\s*\S/.test(text))
     .map(text => trimWrappedQuotes(text.replace(/^(?:要么|或者)\s*/, '').trim()));
@@ -222,6 +258,8 @@ function naturalChoices(question) {
   // the option as a whole (你选「X」还是「Y」), so they are removed before the
   // action test instead of after it.
   let left = parts[0].replace(/^(?:另外[，,]\s*)?(?:这次|这部分)?\s*/, '')
+    .replace(/^(?:明天|今天|今晚|明早|下午|上午|稍后|回头|下周|本周)\s*/, '')
+    .replace(/^(?:你|您)?(?:说的|想要的|选的|问的|挑的)\s*/, '')
     .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|倾向|偏|用|定|决定)?\s*/, '')
     .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
   let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '');
@@ -313,8 +351,8 @@ function actionTitle(text) {
 }
 function letterChoiceRow(line) {
   const plain = choiceDisplay(line).replace(/^[-*]\s+/, '').trim();
-  const annotated = plain.match(/^([A-Z])\s*(?:（([^（）()\r\n]{1,80})）|\(([^（）()\r\n]{1,80})\))\s*[:：]\s*(\S.*)$/);
-  const ordinary = plain.match(/^([A-Z])[.．、:：)）]\s*(\S.*)$/);
+  const annotated = plain.match(/^([A-Za-z])\s*(?:（([^（）()\r\n]{1,80})）|\(([^（）()\r\n]{1,80})\))\s*[:：]\s*(\S.*)$/);
+  const ordinary = plain.match(/^([A-Za-z])[.．、:：)）]\s*(\S.*)$/);
   return annotated ? annotated[1] : ordinary ? ordinary[1] : null;
 }
 function isActionOption(text) {
@@ -323,7 +361,7 @@ function isActionOption(text) {
   const source = conditionalSources(text, true).raw.trim(), top = choiceStructure(source);
   if (!top) return false;
   const predicate = source.split('').map((char, index) => top.has(index) ? char : ' ').join('');
-  const action = predicate.match(/^(?:(?:先|再|继续|接着|直接|顺手|重新|逐条|只|暂时|暂|不)\s*)*(修改|修复|修好|整理|合并|检查|跑|运行|执行|生成|导出|发送|删除|取消|保留|暂停|重试|补上|调整|解释|给|修|写|处理|清理|补充|统一|缩短|列|做|看|展开|提交|换成|收口|定位|等待|回|把|按|改|停|动|转)/);
+  const action = predicate.match(/^(?:(?:先|再|继续|接着|直接|顺手|重新|逐条|只|暂时|暂|不)\s*)*(修改|修复|修好|整理|合并|检查|跑|运行|执行|生成|导出|发送|删除|取消|保留|暂停|重试|补上|补|调整|解释|给|修|写|处理|清理|补充|统一|缩短|列|做|看|展开|提交|换成|收口|定位|等待|回|把|按|改|停|动|转)/);
   if (!action) return false;
   const object = predicate.slice(action[0].length);
   // 是否 is an object only when governed by an explicit checking operation.
@@ -524,7 +562,10 @@ function rowStructure(raw, start, order = 0) {
   const label = letterChoiceRow(raw);
   let match, marker, body, kind, valid = true;
   if (label) { marker = label; body = text; kind = 'letter-list'; }
-  else if (/^(?:[-*]\s+)?[A-Z](?:\s*[（(]|[.．、:：)）])/.test(text)) { marker = text.replace(/^[-*]\s+/, '')[0]; body = ''; kind = 'letter-list'; valid = false; }
+  else if (/^(?:[-*]\s+)?[A-Za-z](?:\s*[（(]|[.．、:：)）])/.test(text)) { marker = text.replace(/^[-*]\s+/, '')[0]; body = ''; kind = 'letter-list'; valid = false; }
+  // A bracketed letter marker (（A）修缮、（b）先补测试) is not the annotated
+  // form above, where the letter comes first and the bracket holds a note.
+  else if ((match = text.match(/^[（(]\s*([A-Za-z])\s*[)）]\s*([\s\S]*)$/))) { marker = match[1]; body = match[2]; kind = 'letter-list'; }
   // Numbered markers accept a leading bracket and fullwidth digits: （1）, (1),
   // １．and 1、 all name the same label, so the marker is normalized to ASCII.
   else if ((match = text.match(/^(?:[-*]\s+)?(?:[（(]\s*)?([0-9０-９]+)\s*[.．、:：)）]\s*([\s\S]*)$/))) { marker = match[1].replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10)); body = match[2]; kind = 'decimal-list'; }
@@ -578,7 +619,7 @@ function extractOptionGroups(scan) {
     // as in a numbered option carrying its own sub-bullets; it is not a sibling.
     const baseIndent = (firstLine.raw.match(/^\s*/) || [''])[0].length;
     const nested = (pos) => ((raw.slice(0, pos).split('\n').at(-1) || '').match(/^\s*/)[0].length) > baseIndent;
-    if (row.kind === 'letter-list') for (const match of raw.matchAll(/\n\s*(?=(?:[-*]\s+)?[A-Z](?:\s*[（(]|[.．、:：)）]))/g)) {
+  if (row.kind === 'letter-list') for (const match of raw.matchAll(/\n\s*(?=(?:[-*]\s+)?[A-Za-z](?:\s*[（(]|[.．、:：)）]))/g)) {
       const pos = match.index + match[0].length;
       if (!nested(pos)) starts.push(pos);
     }
@@ -899,6 +940,18 @@ function processingSuggestions(question) {
   if (!candidates) return null;
   return { question, candidates, prompt: true, origin: 'plugin-suggestion' };
 }
+// An enumeration frame usually ends with 。 rather than ？, so it is not a
+// question segment; scan the last paragraph for one instead.
+function enumerationRequests(source) {
+  const paragraphs = String(source || '').split(/\n\s*\n/).map(text => text.trim()).filter(Boolean);
+  const last = paragraphs.at(-1);
+  if (!last) return null;
+  const single = last.replace(/\s*\n\s*/g, ' ').trim();
+  const candidates = frameChoices(single);
+  return candidates && candidates.length
+    ? { question: single, candidates, prompt: true, origin: 'explicit-options' }
+    : null;
+}
 export function extractQuestion(text) {
   const active = activePromptText(text);
   if (active === null) return null;
@@ -911,6 +964,8 @@ export function extractQuestion(text) {
   const requests = [...resolveChoiceRequests(choiceSource(text)), ...projected(inlineReplyRequests(source, questions), display), ...projected(conditionalConfirmations(conditional.masked, conditional.raw, conditional.objects), conditional)];
   const instruction = extractReplyInstruction(active);
   if (instruction) requests.push({ index: source.length, parsed: { ...instruction, origin: 'explicit-options' } });
+  const enumeration = enumerationRequests(active);
+  if (enumeration) requests.push({ index: source.length, parsed: enumeration });
   const contextual = extractContextualChoices(active);
   if (contextual.length) requests.push({ index: originalIndex(display, source.lastIndexOf('你')), parsed: { question: source.trim(), candidates: contextual, prompt: true, origin: 'explicit-options' } });
   for (const { question, index } of questions) {
