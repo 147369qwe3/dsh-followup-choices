@@ -640,7 +640,11 @@ window.__ModuleLoader__.load({
       if (!intents.length) requests.diagnostics.reasons.push('no-intent');
       for (const group of groups) {
         if (!group.valid) { requests.diagnostics.reasons.push('invalid'); continue; }
-        if (group.span.end-group.span.start>MAX_QUESTION_LENGTH && group.kind!=='letter-list' && group.kind!=='pipe-table') { requests.diagnostics.reasons.push('too-long'); continue; }
+        const instruction = replyInstruction(scan, group);
+        // An explicit reply instruction naming this group's markers is strong enough
+        // evidence to keep a verbose list together: without it, a long block of prose
+        // numbered items is far more likely to be a report section than a set of options.
+        if (group.span.end-group.span.start>MAX_QUESTION_LENGTH && !instruction?.labels && group.kind!=='letter-list' && group.kind!=='pipe-table') { requests.diagnostics.reasons.push('too-long'); continue; }
         const before = intents.filter(intent=>intent.span.end <= group.span.start && group.span.start-intent.span.end < MAX_QUESTION_LENGTH && emptyChoiceBridge(scan.masked.slice(intent.span.end,group.span.start)));
         const after = intents.filter(intent=>intent.span.start >= group.span.end && intent.span.start-group.span.end < MAX_QUESTION_LENGTH && recommendationBridge(scan.masked.slice(group.span.end,intent.span.start),group)
           && !groups.some(next=>next.span.start >= intent.span.end && next.span.start-intent.span.end < MAX_QUESTION_LENGTH && emptyChoiceBridge(scan.masked.slice(intent.span.end,next.span.start))));
@@ -655,7 +659,6 @@ window.__ModuleLoader__.load({
         // A reply instruction may spell the labels with any wording: 回复/回/选/告诉我,
         // an optional 数字/序号/一个 filler, labels before or after the verb, and wrapping
         // quotes, so it is matched on what it names rather than on one phrasing.
-        const instruction = replyInstruction(scan, group);
         if (instruction === 'mismatch') continue;
         const encoding = instruction?.labels;
         if (encoding && encoding.join('|') !== group.items.map(item=>item.marker).join('|')) continue;

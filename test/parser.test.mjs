@@ -920,6 +920,19 @@ test('reply instructions keep a first-person header, read English verbs and Chin
   }
 });
 
+test('a verbose numbered list keeps its card only when a reply instruction names the markers', () => {
+  const verbose = '这三条我还没修，你回一个「1」「2」「3」就行。\n\n' +
+    '1. **要么句式**：`要么全部重跑，要么先只跑 parser` 这类内联二选一现在完全不出卡，要单独一个分支。\n\n' +
+    '2. **裸表**：只有表格、没有前置问句时无卡，改它得拿表头当标题。\n\n' +
+    '3. **指令在前**：`回 1 或 2：` 单独打头、正文没有主题句时无卡。';
+  const parsed = parse(verbose);
+  assert.equal(parsed?.question, '这三条我还没修');
+  assert.deepEqual(parsed?.candidates, ['1', '2', '3']);
+  // Without the instruction the same block stays a report section: the length
+  // guard exists so long numbered prose is never mistaken for options.
+  assert.equal(parse(verbose.replace('，你回一个「1」「2」「3」就行', '')), null);
+});
+
 test('table options accept 选择 and 路径 column headers as labels', () => {
   for (const column of ['选项', '方案', '档', '选择', '路径', '做法']) {
     const table = '你挑一个：\n\n| ' + column + ' | 代价 |\n| --- | --- |\n| A | 小改 |\n| B | 大改 |\n\n请回复 A 或 B。';
