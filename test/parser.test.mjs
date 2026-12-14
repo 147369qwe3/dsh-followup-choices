@@ -920,6 +920,20 @@ test('reply instructions keep a first-person header, read English verbs and Chin
   }
 });
 
+test('inline 要么 pairs and instruction-only headers supply alternatives', () => {
+  const inline = parse('要么全部重跑，要么先只跑 parser，你选哪个？');
+  assert.deepEqual(inline?.candidates, ['全部重跑', '先只跑 parser']);
+  assert.deepEqual(parse('要么修好，要么回滚，选哪个？')?.candidates, ['修好', '回滚']);
+  // Prose that merely mentions two outcomes is not a choice question at all.
+  assert.equal(parse('这两条路要么修好要么回滚，是唯一的选择。'), null);
+  // Without a naming clause the instruction itself becomes the title.
+  assert.deepEqual(parse('回 1 或 2 告诉我：\n\n1. 重跑\n2. 暂停'),
+    { question: '回 1 或 2 告诉我', candidates: ['1', '2'], prompt: true, origin: 'explicit-options' });
+  assert.equal(parse('两条路，回 1 或 2 告诉我：\n\n1. 重跑\n2. 暂停')?.question, '两条路');
+  // A table with no header question stays closed: comparison tables are everywhere.
+  assert.equal(parse('| 做法 | 代价 |\n| --- | --- |\n| A | 小改 |\n| B | 大改 |'), null);
+});
+
 test('a verbose numbered list keeps its card only when a reply instruction names the markers', () => {
   const verbose = '这三条我还没修，你回一个「1」「2」「3」就行。\n\n' +
     '1. **要么句式**：`要么全部重跑，要么先只跑 parser` 这类内联二选一现在完全不出卡，要单独一个分支。\n\n' +

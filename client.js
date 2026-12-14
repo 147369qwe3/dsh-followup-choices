@@ -201,6 +201,15 @@ window.__ModuleLoader__.load({
       if (/^(?:你已经|你(?:现在|目前|平时)?用\s|为什么|是否所有)|难道/.test(body)) return [];
       const legacy = extractCandidates(body);
       if (legacy.length) return legacy;
+      // "要么全部重跑，要么先只跑 parser，你选哪个？" names the pair inline and closes
+      // with an explicit choice question, so both branches are supplied alternatives.
+      // Report prose with 要么…要么… but no such closing question never reaches here,
+      // because only question segments are parsed.
+      const either = body.match(/^(?:你|您)?(?:要么|或者)\s*([^，,]+)[，,]\s*(?:要么|或者)\s*([^，,]+?)[，,]?\s*(?:你|您)?(?:要|选|挑|点|定)(?:哪个|哪一个|哪一条|哪项|哪样|一个|一条)/);
+      if (either) {
+        const values = [either[1], either[2]].map(value => trimWrappedQuotes(value.trim()));
+        return validChoices(values) ? values : [];
+      }
       const parts = body.split(/\s*[，,]?\s*(?:还是|或者)\s*/);
       if (parts.length !== 2) return [];
       // The addressee and an explicit choose verb introduce the supplied
@@ -449,7 +458,15 @@ window.__ModuleLoader__.load({
           rest = trimmed;
         }
         rest = rest.replace(/[\s，,、：:；;]+$/, '').trim();
-        if (rest.length < 2) return undefined;
+        if (rest.length < 2) {
+          // A header that names other labels keeps its previous "no instruction" outcome.
+          if (typeof before === 'string') return undefined;
+          // An instruction-only header ("回 1 或 2 告诉我：") leaves no clause to name the
+          // choice; the instruction itself then becomes the question rather than the
+          // group being dropped. A table or list with no header at all stays unowned.
+          const whole = headerLine.replace(/[\s，,、：:；;]+$/, '').trim();
+          return whole.length >= 2 ? { ...before, question: whole } : undefined;
+        }
         return { ...before, question: rest };
       }
       return after === 'mismatch' ? 'mismatch' : undefined;
