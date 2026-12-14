@@ -291,6 +291,8 @@ function naturalChoices(question) {
     .replace(/^(?:你|您)?(?:说的|想要的|选的|问的|挑的)\s*/, '')
     // A question frame may front the first branch (先做哪个：改代码还是补测试);
     // it asks which of the branches, which is the pair itself, not an option.
+    // An 二选一 header names the pair itself (二选一：提交还是暂停？).
+    .replace(/^(?:二|两|三)选一\s*[：:]\s*/, '')
     .replace(/^[^：:]{0,12}哪(?:一)?(?:个|项|条|条路|步|样)?[^：:]{0,6}[：:]\s*/, '')
     .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|倾向|偏|用|定|决定)?\s*/, '')
     .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
@@ -333,7 +335,11 @@ function isListChoiceRequest(question) {
   if (/哪(?:一)?档/.test(question)) return /^(?:你|您)(?:现在|接下来)?(?:来|想|希望)?(?:定|决定|选定|选)哪(?:一)?档[？?]$/.test(question)
     || /^(?:你|您)(?:现在|接下来)?(?:想|希望)?往哪(?:一)?档走[？?]$/.test(question);
   return /(?:你.*(?:选|挑|倾向|更想.*哪|希望.*(?:哪|怎么))|请.*选)/.test(question)
-    || /^(?:你|您)(?:现在|接下来)?(?:来|想|希望)?(?:定|决定|选定)哪(?:一)?(?:个|项|条|种)[？?]$/.test(question);
+    || /^(?:你|您)(?:现在|接下来)?(?:来|想|希望)?(?:定|决定|选定)哪(?:一)?(?:个|项|条|种)[？?]$/.test(question)
+    // 用／走／做 + 哪X asks the same question in plainer words (用哪种导出？). 选／挑
+    // stay out: 您选哪个？ must keep working as the header of a list whose items
+    // still have to prove their own intent.
+    || /^(?:那么|那|这)?\s*(?:你|您)?(?:现在|接下来)?(?:要|想)?(?:用|走|做)哪(?:一)?(?:个|项|条|种)[？?]$/.test(question);
 }
 // A deliberately small pipe-table grammar. Escaped pipes, HTML and multiline
 // cells are outside this branch; uncertain structure never supplies labels.
@@ -484,7 +490,7 @@ function choiceIntent(text) {
   const imperative = new RegExp('(?:^|[，,])\\s*' + from + time + polite + '(?:' + subject + ')?' + time + '(?:更想|希望|想|打算)?\\s*' + core + '(?!的|了|过)(?:' + object + ')?(?:就行)?[:：？?。.]?$');
   const direct = new RegExp('^' + from + time + polite + '(?:请(?:你|您)?|麻烦(?:你|您)?)' + core + object + '[:：？?。.]?$');
   const declaration = /^(?:两|二|三|四|五|六|七|八|九|几)选一|^可选项|^可选方案|^备选方案|^候选方案|^选项|^(?:可选(?:的)?(?:处理)?(?:方式|选项|路径|方案)?|回答选项|选择项)\s*[:：]$/.test(question);
-  if (!imperative.test(question) && !direct.test(question) && !declaration && !(isListChoiceRequest(question) && /(?:选(?:择|定)?哪|挑哪|更想.*哪|希望.*(?:哪|怎么)|更倾向哪|往哪.*走|你挑一个)/.test(question))) return null;
+  if (!imperative.test(question) && !direct.test(question) && !declaration && !(isListChoiceRequest(question) && /(?:选(?:择|定)?哪|挑哪|用哪|走哪|做哪|要哪|更想.*哪|希望.*(?:哪|怎么)|更倾向哪|往哪.*走|你挑一个)/.test(question))) return null;
   return { role: 'choice', mode: 'action-body', polarity: 'positive', certainty: 'explicit', question, declaration };
 }
 // A reply instruction is read from the raw text (quotes around labels are blanked
@@ -790,24 +796,28 @@ function resolveChoiceRequests(scan) {
         owner = { question: instruction.question, span: { start: Math.max(0, group.span.start - paragraph.length), end: group.span.start } };
       }
     }
-    // A bare letter list answers the question directly above it (这两条走哪条？
-    // A. 先改代码 / B. 先补测试): letters are the strongest marker of a labelled
-    // answer, so no separate instruction is needed. Numbered and bullet lists keep
-    // their proof rules, the list must close the message so a mid-text outline stays
-    // closed, and an information question in front still disqualifies the group.
-    if (!owner && group.kind === 'letter-list' && group.items.length <= 3 && !scan.masked.slice(group.span.end).trim()) {
-      // Markdown puts a blank line between the question and its list, so trim the
-      // separator first; otherwise the last segment is empty and no question is seen.
+    // The paragraph directly above a group may introduce it on its own: a question
+    // (这两条走哪条？) or a bare header line (两条：). Markdown puts a blank line
+    // between that paragraph and the list, so the separator is trimmed first;
+    // otherwise the last segment is empty and nothing is seen.
+    if (!owner && !scan.masked.slice(group.span.end).trim()) {
       const above = scan.masked.slice(0, group.span.start).replace(/\s+$/, '');
       const segment = above.split(/\n\s*\n/).at(-1) ?? '';
       const paragraph = segment.trim();
-      // The question has to ask which branch to take, not what a fact is: 哪条／哪个／
-      // 哪种／怎么走 name a branch, while 在哪／是否／什么时候 ask for information.
-      const asks = /[？?]\s*$/.test(paragraph) && /哪(?:条|个|种|样|边|一种)|怎么走|二选一/.test(paragraph);
-      // Each branch only has to carry text; the information-question test above
-      // already rejects a fact answer (这个文件在哪？A. src／B. test).
-      const readable = group.items.every(item => Boolean(item.body.trim()));
-      if (asks && readable && !isInformationQuestion(paragraph)) owner = { question: choiceDisplay(paragraph).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, ''), span: { start: Math.max(0, above.length - segment.length), end: group.span.start } };
+      const at = { start: Math.max(0, above.length - segment.length), end: group.span.start };
+      // A header line names its own items without a question (两条：／下列两条任选一条：
+      // ／两条路：). A sequential header (按顺序／依次／步骤) lists steps, not branches.
+      const header = paragraph && /[：:]$/.test(paragraph) && /(?:两|三|四|五|几)(?:条|个|种|项|条路|个选项)|两条路|两个选项|下列|以下|任选|可选|备选/.test(paragraph)
+        && !/(?:按顺序|依次|顺序执行|步骤|流程|清单)/.test(paragraph) && !isInformationQuestion(paragraph);
+      // A bare letter list answers the question above it; letters are the strongest
+      // marker of a labelled answer, so no separate instruction is needed. Its cap
+      // stays at three, and the answer text still has to be present.
+      const reads = /[？?]\s*$/.test(paragraph) && /哪(?:条|个|种|样|边|一种)|怎么走|二选一/.test(paragraph)
+        && /^(?:letter-list|cjk-list)$/.test(group.kind) && group.items.length <= 3 && group.items.every(item => Boolean(item.body.trim()))
+        // A question about the user's own setup (你用哪个浏览器？) asks for a fact,
+        // not for the next branch, even when it is phrased as 用哪.
+        && !/(?:浏览器|电脑|手机|系统|版本|软件|账号|名字|住在|多大|多久)/.test(paragraph);
+      if ((header || reads) && !isInformationQuestion(paragraph)) owner = { question: choiceDisplay(paragraph).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, ''), span: at };
     }
     if (!owner) continue;
     if (owner.span.end<=group.span.start && scan.raw.slice(owner.span.end,group.span.start).split('\n').some(line=>line.trim() && !/^(?:可选|回答选项|选择项)/.test(line.trim()) && !/^\*{1,2}$/.test(line.trim()))) continue;
