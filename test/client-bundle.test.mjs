@@ -258,6 +258,10 @@ test('bundle renders a numbered path list when the reply asks for 1 or 2', () =>
 你回一个「1」或「2」就行。我这边先把不依赖界面的部分推着走：A2 候选回源原 PDF、草稿目录可用性、参数冻结。`;
   assertDraftButtons(numberedPaths, ['1', '2']);
   assertDraftButtons('你挑一条：\n\n1. 修复构建器\n\n2. 先暂停\n\n请回复「1」或「2」。', ['1', '2']);
+  // The instruction may also be written into the header, and a declared option
+  // header needs none at all; both still render a card in the dock.
+  assertDraftButtons('两条路，回 1 或 2 告诉我：\n\n1. **你点一遍，我出清单**：说明。\n\n2. **我走后端，标清楚**：说明。', ['1', '2']);
+  assertDraftButtons('可选项：\n\n1. **你点一遍，我出清单**：说明。\n\n2. **我走后端，标清楚**：说明。', ['1', '2']);
   // Without an adjacent reply instruction an unknown-intent list still draws nothing.
   assertDraftButtons('你挑一条：\n\n1. 你点一遍，我出清单\n\n2. 我走后端，标清楚', []);
 });

@@ -872,3 +872,31 @@ test('numbered path list accepts a 挑一条 header and a quoted short reply ins
     assert.deepEqual(parse(text)?.candidates||[], [], text);
   }
 });
+
+test('numbered option lists follow sibling instruction spellings, declaration headers and header-embedded instructions', () => {
+  // Prose items keep describing the assistant's own work; only an explicit reply
+  // instruction (or a declared option header) makes their markers the answer.
+  const prose = '1. **你点一遍，我出清单**：说明。\n\n2. **我走后端，标清楚**：说明。';
+  // The instruction may be written into the header paragraph instead of after the
+  // list; the card then names the choice and drops the instruction clause.
+  for (const head of ['两条路，回 1 或 2 告诉我：','两条路，你回一个「1」或「2」就行：','两条路，直接回数字 1 或 2：','两条路，麻烦你选 1 或 2：']) {
+    assert.deepEqual(parse(head+'\n\n'+prose),{question:'两条路',candidates:['1','2'],prompt:true,origin:'explicit-options'},head);
+  }
+  // A declared option header names the items itself, so no instruction is needed.
+  for (const head of ['二选一：','三选一：','可选项：','可选方案：','备选方案：','候选方案：','选项：']) {
+    assert.deepEqual(parse(head+'\n\n'+prose),{question:head,candidates:['1','2'],prompt:true,origin:'explicit-options'},head);
+  }
+  // Instruction spellings that name the markers instead of the verb phrasing.
+  for (const tail of ['直接回数字 1 或 2。','回复序号 1 或 2。','选 1 或 2 告诉我。','告诉我 1 还是 2。','1 或 2，回一下。','回复第1项或第2项。','你说 1 还是 2？']) {
+    assert.deepEqual(parse('你定：\n\n'+prose+'\n\n'+tail)?.candidates,['1','2'],tail);
+  }
+  // Counters and 从…里 that name the same choice intent as 你挑一条.
+  for (const head of ['从这里挑一个：','下面两种走法，选一个：','你来拍板：']) {
+    assert.deepEqual(parse(head+'\n\n'+prose+'\n\n请回复1或2。')?.candidates,['1','2'],head);
+  }
+  // A header instruction naming other or extra labels contradicts the list, and a
+  // reported instruction belongs to whoever was quoted, not to this reply.
+  for (const text of ['两条路，回 5 或 6 告诉我：','两条路，回 1 或 2 或 3 告诉我：','他说，回 1 或 2 告诉他：']) {
+    assert.deepEqual(parse(text+'\n\n'+prose)?.candidates||[], [], text);
+  }
+});

@@ -373,18 +373,66 @@ window.__ModuleLoader__.load({
       time: '(?:(?:接下来|下一步|下一轮|这一轮|这次|现在|接着)[，,\\s]*)*',
       polite: '(?:(?:请|麻烦|劳烦)[，,\\s]*)*',
       subject: '(?:(?:由)?[你您](?:来)?|请(?:你|您)?|麻烦(?:你|您)?)',
-      core: '(?:选择|挑选|点选|决定|选定|选|挑|点|定)',
+      core: '(?:选择|挑选|点选|决定|选定|拍板|拿主意|选|挑|点|定)',
       object: '(?:哪(?:一)?(?:个|项|条|种|步|档|份)|一(?:个|条)|其一|这些方案|接下来执行哪一步)',
     };
     function choiceIntent(text) {
       const question = choiceDisplay(text).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, '').trim(), { time, polite, subject, core, object } = CHOICE_SLOTS;
       if (!question || question.length > MAX_QUESTION_LENGTH || /^[#>]/.test(question) || isInformationQuestion(question)) return null;
       if (/(?:不要|别|请勿|无需|不能|禁止|不必|撤回|取消).{0,20}(?:选|挑|点|定|回复)|(?:他说|她说|写道|原话如下|原文如下)\s*[:：]|(?:已经|曾经|之前|正在).*(?:选|挑|用)|更安全|更可行|性能更好/.test(question)) return null;
-      const imperative = new RegExp('(?:^|[，,])\\s*' + time + polite + subject + time + '(?:更想|希望|想|打算)?\\s*' + core + '(?!的|了|过)(?:' + object + ')?(?:就行)?[:：？?。.]?$');
-      const direct = new RegExp('^' + time + polite + '(?:请(?:你|您)?|麻烦(?:你|您)?)' + core + object + '[:：？?。.]?$');
-      const declaration = /^(?:可选(?:的)?(?:处理)?(?:方式|选项|路径|方案)?|回答选项|选择项)\s*[:：]$/.test(question);
+      // The addressee may be dropped ("下面两种走法，选一个：") or implied by 从…里.
+      const from = '(?:从(?:这|下面|上面|以上|其中|这些|下列)[里中]?[，,]?\\s*)?';
+      const imperative = new RegExp('(?:^|[，,])\\s*' + from + time + polite + '(?:' + subject + ')?' + time + '(?:更想|希望|想|打算)?\\s*' + core + '(?!的|了|过)(?:' + object + ')?(?:就行)?[:：？?。.]?$');
+      const direct = new RegExp('^' + from + time + polite + '(?:请(?:你|您)?|麻烦(?:你|您)?)' + core + object + '[:：？?。.]?$');
+      const declaration = /^(?:两|二|三|四|五|六|七|八|九|几)选一|^可选项|^可选方案|^备选方案|^候选方案|^选项|^(?:可选(?:的)?(?:处理)?(?:方式|选项|路径|方案)?|回答选项|选择项)\s*[:：]$/.test(question);
       if (!imperative.test(question) && !direct.test(question) && !declaration && !(isListChoiceRequest(question) && /(?:选(?:择|定)?哪|挑哪|更想.*哪|希望.*(?:哪|怎么)|更倾向哪|往哪.*走|你挑一个)/.test(question))) return null;
       return { role: 'choice', mode: 'action-body', polarity: 'positive', certainty: 'explicit', question, declaration };
+    }
+    // A reply instruction is read from the raw text (quotes around labels are blanked
+    // out of scan.masked) and must name exactly the group's markers once each, so a
+    // mismatched or additional label keeps the list on its action bodies.
+    function parseInstructionLine(line, markers) {
+      if (!line || /^[「“"'‘>`#*>]/.test(line)) return undefined;
+      const sentence = line.split(/[。！？!?]/)[0].trim();
+      if (!sentence || sentence.length > 60) return undefined;
+      if (!/(?:回复|回|选|挑|告诉|说|定|拍板)/.test(sentence)) return undefined;
+      const labels = sentence.match(/[A-Za-z0-9①-⑨]+/g) || [];
+      if (labels.length !== markers.length || labels.slice().sort().join('|') !== markers.slice().sort().join('|')) {
+        // An explicit 回复/回 instruction naming other labels contradicts the list, so
+        // the whole group stays out instead of falling back to its item bodies.
+        return /(?:回复|回)/.test(sentence) ? 'mismatch' : undefined;
+      }
+      return { labels: markers, clause: sentence };
+    }
+    function replyInstruction(scan, group) {
+      const markers = group.items.map(item => item.marker);
+      if (markers.length < 2 || markers.some(marker => !marker)) return undefined;
+      const tail = scan.raw.slice(group.span.end, group.span.end + MAX_QUESTION_LENGTH);
+      const after = parseInstructionLine((tail.split('\n').find(text => text.trim()) || '').trim(), markers);
+      if (after) return after;
+      // The instruction may instead sit in the header paragraph above the list, as in
+      // "两条路，回 1 或 2 告诉我："; the clause is stripped so the card still names the
+      // choice instead of repeating the instruction.
+      const paragraph = (scan.raw.slice(0, group.span.start).replace(/\s+$/, '').split(/\n\s*\n/).at(-1) || '').replace(/^\s+/, '');
+      const headerLine = (paragraph.split('\n').map(text => text.trim()).filter(Boolean).at(-1) || '');
+      const before = parseInstructionLine(headerLine, markers);
+      if (before) {
+        // Only the clause from the instruction word on is dropped, so a header such as
+        // "两条路，回 1 或 2 告诉我：" still names the choice as "两条路".
+        const verb = headerLine.search(/(?:回复|回|选|挑|告诉|说|定|拍板)/);
+        let rest = (verb < 0 ? '' : headerLine.slice(0, verb)).replace(/^[\s，,、：:；;]*(?:你|您|请|麻烦|直接|先|那么|那)?[\s，,、：:；;]*/, '');
+        // The address or adverb that introduced the instruction is not part of the
+        // choice it names ("两条路，麻烦你选 1 或 2：" still reads as "两条路").
+        for (;;) {
+          const trimmed = rest.replace(/[\s，,、：:；;]*(?:你|您|请|麻烦|直接|先|那么|那|就|吧|呢)[\s，,、：:；;]*$/, '').trim();
+          if (trimmed === rest.trim() || trimmed.length < 2) break;
+          rest = trimmed;
+        }
+        rest = rest.replace(/[\s，,、：:；;]+$/, '').trim();
+        if (rest.length < 2) return undefined;
+        return { ...before, question: rest };
+      }
+      return after === 'mismatch' ? 'mismatch' : undefined;
     }
     function choiceSource(text) {
       const raw = String(text || ''), masked = activePromptText(raw), masks = masked.split('\n');
@@ -577,8 +625,12 @@ window.__ModuleLoader__.load({
         // around the labels are blanked out of scan.masked. The match stays anchored at
         // the start of the tail, so a quoted instruction ("“请回复…”) cannot switch
         // a group to labels, and the labels must still equal the group markers.
-        const instruction = scan.raw.slice(group.span.end,group.span.end+MAX_QUESTION_LENGTH).match(/^\s*(?:(?:请|麻烦)?(?:你|您)?)?(?:回复|回)\s*(?:一个|一下|任意一个)?\s*[「“"'']?([A-Z0-9](?:\s*[」”"'']?\s*(?:或|、|\/|和|还是)\s*[「“"'']?[A-Z0-9]){1,7})[」”"'']?[。.]?/);
-        const encoding = instruction?.[1].match(/[A-Z0-9]/g);
+        // A reply instruction may spell the labels with any wording: 回复/回/选/告诉我,
+        // an optional 数字/序号/一个 filler, labels before or after the verb, and wrapping
+        // quotes, so it is matched on what it names rather than on one phrasing.
+        const instruction = replyInstruction(scan, group);
+        if (instruction === 'mismatch') continue;
+        const encoding = instruction?.labels;
         if (encoding && encoding.join('|') !== group.items.map(item=>item.marker).join('|')) continue;
         if (owner?.declaration) {
           const adjacent=questionSegments(scan.masked).filter(q=>q.end<=owner.span.start && /^\s*$/.test(scan.masked.slice(q.end,owner.span.start)) || q.index>=group.span.end && /^\s*$/.test(scan.masked.slice(group.span.end,q.index)));
@@ -587,6 +639,12 @@ window.__ModuleLoader__.load({
         if (!owner && encoding) {
           const preceding = questionSegments(scan.masked).filter(q=>q.end<=group.span.start && emptyChoiceBridge(scan.masked.slice(q.end,group.span.start).replace(/^[*_]+/,''))).at(-1);
           if (preceding && !isInformationQuestion(preceding.question)) owner={question:choiceDisplay(preceding.question).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g,''),span:{start:preceding.index,end:preceding.end}};
+          // An explicit reply instruction may be the only text around a bare list or
+          // table, in which case the stripped instruction clause names the choice.
+          if (!owner && instruction?.question && !isInformationQuestion(instruction.question)) {
+            const paragraph = scan.raw.slice(0, group.span.start).split(/\n\s*\n/).at(-1) || '';
+            owner = { question: instruction.question, span: { start: Math.max(0, group.span.start - paragraph.length), end: group.span.start } };
+          }
         }
         if (!owner) continue;
         if (owner.span.end<=group.span.start && scan.raw.slice(owner.span.end,group.span.start).split('\n').some(line=>line.trim() && !/^(?:可选|回答选项|选择项)/.test(line.trim()) && !/^\*{1,2}$/.test(line.trim()))) continue;
@@ -599,9 +657,12 @@ window.__ModuleLoader__.load({
         const nominalItems=group.items.every(item=>item.intent==='nominal');
         // Unencoded numeric/bullet lists use the same proof rule. Mixed intent or
         // unknown items cannot silently change a whole group's drafts to numbers.
-        if (!encoding && (group.kind==='decimal-list' || group.kind==='bullet-list') && !actionItems && !nominalItems) continue;
+        // A declared option list (二选一/可选项/备选方案) names its own items as
+        // options, so prose items still answer it with their markers.
+        const declaredOptions = Boolean(owner?.declaration) && group.kind==='decimal-list';
+        if (!encoding && (group.kind==='decimal-list' || group.kind==='bullet-list') && !actionItems && !nominalItems && !declaredOptions) continue;
         if ((group.kind==='decimal-list' || group.kind==='bullet-list') && group.items.some(item=>ACTION.test(choiceDisplay(item.body)) && !isActionOption(item.body))) continue;
-        const policy=encoding || group.kind==='letter-list' || group.kind==='pipe-table' || group.kind==='decimal-list' && nominalItems ? 'label-response' : group.kind==='bullet-list' && /定[:：]$/.test(owner.question) ? 'action-title' : 'action-body';
+        const policy=encoding || declaredOptions || group.kind==='letter-list' || group.kind==='pipe-table' || group.kind==='decimal-list' && nominalItems ? 'label-response' : group.kind==='bullet-list' && /定[:：]$/.test(owner.question) ? 'action-title' : 'action-body';
         group.draftPolicy=policy;
         const candidates=group.items.map(item=>{
           const body=item.body.replace(/[;；。.]\s*$/,'').trim();
