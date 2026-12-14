@@ -997,6 +997,24 @@ test('plan, prefer, suggest and inline 二选一 frames name their own pair', ()
     '两条：第一条，背景不足；第二条，数据偏差。']) {
     assert.deepEqual(parse(text)?.candidates ?? [], [], text);
   }
+  // A bare letter list answers the question right above it, with no instruction
+  // line of its own. Only a which-branch question qualifies, the list has to close
+  // the message, and it stays at three items.
+  for (const [text, expected] of [
+    ['这两条走哪条？\nA. 先改代码\nB. 先补测试', ['A', 'B']],
+    ['先做哪个？\nA. 改代码\nB. 补测试\nC. 先写文档', ['A', 'B', 'C']],
+    ['用哪种导出？\nA. PDF\nB. Word', ['A', 'B']],
+    ['这两条怎么走？\nA. 先改代码\nB. 先补测试', ['A', 'B']],
+  ]) {
+    assert.deepEqual(parse(text)?.candidates, expected, text);
+  }
+  for (const text of ['这个文件在哪？\nA. src\nB. test',
+    '你用 Windows 还是 Mac？\nA. Windows\nB. Mac',
+    '计划如下：\nA. 先改代码\nB. 先补测试',
+    'A. 先改代码\nB. 先补测试',
+    '这两条走哪条？\nA. 先改代码\nB. 先补测试\n\n另外记得跑测试。']) {
+    assert.deepEqual(parse(text)?.candidates ?? [], [], text);
+  }
 });
 
 test('numbering markers and choice-headed numbered lists open as options', () => {
