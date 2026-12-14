@@ -199,6 +199,18 @@ window.__ModuleLoader__.load({
         const question = source.slice(start, match.index + match[0].length).trim();
         if (question.length >= MIN_QUESTION_LENGTH && question.length <= MAX_QUESTION_LENGTH) segments.push({ question, index: start, end: match.index + match[0].length });
       }
+      // A closing hand-back asks the same thing without a question mark
+      // (先改代码还是先补测试，你说). Only the final paragraph qualifies, and the pair
+      // still has to parse as supplied alternatives, so prose ending this way stays inert.
+      const tail = source.replace(/\s+$/, '');
+      if (!/[？?]$/.test(tail)) {
+        const lastPara = tail.split(/\n\s*\n/).at(-1) ?? '';
+        const text = lastPara.trim();
+        if (/(?:你说|你定|你挑|你看着办|你说了算|二选一)\s*[。.]?$/.test(text)
+          && text.length >= MIN_QUESTION_LENGTH && text.length <= MAX_QUESTION_LENGTH) {
+          segments.push({ question: text, index: tail.length - lastPara.length, end: tail.length });
+        }
+      }
       return segments;
     }
     function validChoices(values) {
@@ -225,7 +237,7 @@ window.__ModuleLoader__.load({
       body => body.match(/^(?:两条|两个选项|两条路|两种走法)\s*[：:]\s*第?一\s*条?\s*[，,：:]\s*(.{1,50}?)\s*[；;]\s*第?二\s*条?\s*[，,：:]\s*(.{1,50}?)\s*[。.]?$/),
       // Two operations joined by a bare slash (先改代码 / 先补测试), a shape that also
       // appears in paths, so both sides must read as operations and stay short.
-      body => body.replace(/[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/, '')
+      body => body.replace(/[，,]?\s*(?:(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?|二选一)[？?]?\s*$/, '')
         .replace(/[。.]\s*$/, '')
         .match(/^([^/]{1,40}?)\s*\/\s*([^/]{1,40})$/),
     ];
@@ -240,7 +252,7 @@ window.__ModuleLoader__.load({
           // not a pair.
           if (match.length === 5 && match[1] === match[3]) return [];
           // A trailing hand-back frame (…，你定) names the addressee, not the branch.
-          const handBack = /[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/;
+          const handBack = /[，,]?\s*(?:(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?|二选一)[？?]?\s*$/;
           const values = (match.length === 5 ? [match[2], match[4]] : [match[1], match[2]])
             .map(text => trimWrappedQuotes(text.trim().replace(handBack, '').trim()));
           // A branch that spans a sentence boundary means the frame swallowed a second
@@ -266,6 +278,13 @@ window.__ModuleLoader__.load({
       if (legacy.length) return legacy;
       const framed = frameChoices(body);
       if (framed) return framed;
+      // A trailing 二选一 marker names the pair itself (先改代码、先补测试，二选一), so
+      // 顿号 or 逗号 separated branches count as supplied alternatives without a verb.
+      const marked = body.replace(/[，,]?\s*二选一\s*[。.]?\s*$/, '');
+      if (marked !== body) {
+        const pair = marked.split(/\s*[、，,；;]\s*/).map(text => text.trim()).filter(Boolean);
+        if (pair.length === 2 && pair.every(isActionOption)) return validChoices(pair) ? pair : [];
+      }
       // A leading clause may introduce the pair ("这里两条路：要么A，要么B"), the pair
       // may carry more than two branches, and branches may be split by 分号 or 顿号.
       // The closing choice question is what turns them into supplied alternatives, so
@@ -282,9 +301,12 @@ window.__ModuleLoader__.load({
       const branches = segments.map(text => text.replace(/^[^：:]{0,20}[：:]\s*/, ''))
         .filter(text => /^(?:要么|或者)\s*\S/.test(text))
         .map(text => trimWrappedQuotes(text.replace(/^(?:要么|或者)\s*/, '').trim()));
-      const asks = segments.some(text => /^(?:你|您)?(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选|挑|点|定|倾向|偏|决定)\s*(?:哪个|哪一个|哪一条|哪一条路|哪项|哪样|哪一样|一个|一条)$/.test(text));
+      // A bare hand-back ("要么 A，要么 B，你说") closes the enumeration the same way
+      // 你选哪个 does; it names the addressee, not a third branch.
+      const asks = segments.some(text => /^(?:你|您)?(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选|挑|点|定|倾向|偏|决定)\s*(?:哪个|哪一个|哪一条|哪一条路|哪项|哪样|哪一样|一个|一条)$/.test(text))
+        || segments.some(text => /^(?:你|您)(?:来)?(?:说说|说|定|看着办|说了算|挑|选)(?:吧|了算)?[。.]?$/.test(text));
       if (branches.length >= 2 && asks) return validChoices(branches) ? branches : [];
-      const parts = body.split(/\s*[，,]?\s*(?:还是|或者)\s*/);
+      const parts = body.split(/\s*[，,]?\s*(?:还是|或者|或(?!许))\s*/);
       if (parts.length !== 2) return [];
       // The addressee and an explicit choose verb introduce the supplied
       // alternatives; neither is part of either option. Wrapping quotes belong to
@@ -293,6 +315,8 @@ window.__ModuleLoader__.load({
       let left = parts[0].replace(/^(?:另外[，,]\s*)?(?:这次|这部分)?\s*/, '')
         .replace(/^(?:明天|今天|今晚|明早|下午|上午|稍后|回头|下周|本周)\s*/, '')
         .replace(/^(?:你|您)?(?:说的|想要的|选的|问的|挑的)\s*/, '')
+        // 是先改代码还是先补测试 puts a copula in front of the first branch.
+        .replace(/^是\s*(?=\S)/, '')
         // A question frame may front the first branch (先做哪个：改代码还是补测试);
         // it asks which of the branches, which is the pair itself, not an option.
         // An 二选一 header names the pair itself (二选一：提交还是暂停？).
@@ -302,7 +326,8 @@ window.__ModuleLoader__.load({
         .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
       let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '')
         // A trailing hand-back frame names the addressee, not the option.
-        .replace(/[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?\s*$/, '');
+        .replace(/[，,]?\s*(?:(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?|二选一)\s*$/, '')
+        .replace(/[，,]?\s*(?:你|您)(?:来)?(?:说|说说)(?:吧|了算)?\s*$/, '');
       // A choose or preference verb asks which of the two named things the user
       // wants, so the pair is a supplied alternative even when both sides are bare
       // nouns (你选图片还是表格). The 20-character cap and the rejection of 哪个/哪一
@@ -811,7 +836,11 @@ window.__ModuleLoader__.load({
           const at = { start: Math.max(0, above.length - segment.length), end: group.span.start };
           // A header line names its own items without a question (两条：／下列两条任选一条：
           // ／两条路：). A sequential header (按顺序／依次／步骤) lists steps, not branches.
-          const header = paragraph && /[：:]$/.test(paragraph) && /(?:两|三|四|五|几)(?:条|个|种|项|条路|个选项)|两条路|两个选项|下列|以下|任选|可选|备选/.test(paragraph)
+          const countHeader = /(?:两|三|四|五|几)(?:条|个|种|项|条路|个选项)|两条路|两个选项|下列|以下|任选|可选|备选/.test(paragraph);
+          // An offer line (这样吧：／选一个吧：) heads the options it introduces; the items
+          // below still have to prove their own intent.
+          const offerHeader = /^(?:这样|这么办|那就这样|就这么办|选一个|挑一个|你选一个|你挑一个|请你选|请你定|你来定|你自己定)[吧啊了]?\s*[：:]$/.test(paragraph);
+          const header = paragraph && /[：:]$/.test(paragraph) && (countHeader || offerHeader)
             && !/(?:按顺序|依次|顺序执行|步骤|流程|清单)/.test(paragraph) && !isInformationQuestion(paragraph);
           // A bare letter list answers the question above it; letters are the strongest
           // marker of a labelled answer, so no separate instruction is needed. Its cap

@@ -1015,6 +1015,11 @@ test('plan, prefer, suggest and inline 二选一 frames name their own pair', ()
     ['用哪个？\n\n- 先改代码\n- 先补测试', ['先改代码', '先补测试']],
     ['这两条走哪条？\n\n一、先改代码\n二、先补测试', ['先改代码', '先补测试']],
     ['二选一：提交还是暂停？', ['提交', '暂停']],
+    ['这样吧：\n\nA. 先改代码\nB. 先补测试', ['A', 'B']],
+    ['选一个吧：\n\nA. 先改代码\nB. 先补测试', ['A', 'B']],
+    ['先改代码、先补测试，二选一', ['先改代码', '先补测试']],
+    ['要么先改代码，要么先补测试，你说', ['先改代码', '先补测试']],
+    ['是先改代码还是先补测试，你说', ['先改代码', '先补测试']],
   ]) {
     assert.deepEqual(parse(text)?.candidates, expected, text);
   }
@@ -1024,9 +1029,8 @@ test('plan, prefer, suggest and inline 二选一 frames name their own pair', ()
     '计划如下：\nA. 先改代码\nB. 先补测试',
     'A. 先改代码\nB. 先补测试',
     '这两条走哪条？\nA. 先改代码\nB. 先补测试\n\n另外记得跑测试。',
-    // A discursive header, a step header, a sequential header and a fact question
-    // about the user's own setup all stay closed.
-    '这样吧：\n\nA. 先改代码\nB. 先补测试',
+    // A step header, a sequential header and a fact question about the user's
+    // own setup all stay closed.
     '实施步骤：\n\nA. 先改代码\nB. 先补测试',
     '三条路，按顺序走：\n\n1. 先改代码\n2. 先补测试',
     '你用哪个浏览器？\n\nA. Chrome\nB. Edge']) {
