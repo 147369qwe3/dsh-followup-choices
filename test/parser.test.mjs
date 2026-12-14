@@ -934,6 +934,24 @@ test('inline 要么 pairs and instruction-only headers supply alternatives', () 
   assert.equal(parse('| 做法 | 代价 |\n| --- | --- |\n| A | 小改 |\n| B | 大改 |'), null);
 });
 
+test('multi-branch, semicolon and prefer-phrased pairs supply their options', () => {
+  // Three branches split by 逗号, with a leading clause up to the colon.
+  assert.deepEqual(parse('这里三条路：要么实时同步，要么定时批量，要么手动整理，你选哪个？')?.candidates,
+    ['实时同步', '定时批量', '手动整理']);
+  // 分号 splits branches just as well.
+  assert.deepEqual(parse('要么实时同步；要么定时批量，你挑哪个？')?.candidates, ['实时同步', '定时批量']);
+  // 倾向 asks for a preference between two named modes, so bare nouns qualify.
+  assert.deepEqual(parse('你更倾向实时同步，还是定时批量？')?.candidates, ['实时同步', '定时批量']);
+  // Behind 选/挑 a bare noun pair may still be report items, so it stays closed.
+  assert.deepEqual(parse('你选图片还是表格？')?.candidates, []);
+  assert.deepEqual(parse('你选实时同步（代价小）还是定时批量（省事）？')?.candidates, []);
+  // English frames that name the pair.
+  assert.deepEqual(parse('Which do you prefer: the quick sync or the batch mode?')?.candidates,
+    ['the quick sync', 'the batch mode']);
+  assert.deepEqual(parse('Shall I retry the sync, or switch to batch mode?')?.candidates,
+    ['retry the sync', 'switch to batch mode']);
+});
+
 test('a verbose numbered list keeps its card only when a reply instruction names the markers', () => {
   const verbose = '这三条我还没修，你回一个「1」「2」「3」就行。\n\n' +
     '1. **要么句式**：`要么全部重跑，要么先只跑 parser` 这类内联二选一现在完全不出卡，要单独一个分支。\n\n' +

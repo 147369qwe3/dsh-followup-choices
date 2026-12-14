@@ -52,7 +52,15 @@ window.__ModuleLoader__.load({
         const directScope = source.replace(OPERATION_REQUEST_HEAD, '').replace(/^我该\s*/, '');
         const directZh = directScope !== source && directScope.match(/^([^，,；;:：.。?？]{1,80}?)\s*(?:，|,)?\s*(?:还是|或者)\s*(?:要)?\s*([^，,；;:：.。?？]{1,80}?)\s*(?:吗)?\s*$/);
         if (directZh) raw = [directZh[1], directZh[2]].map(value => trimWrappedQuotes(value.replace(OPERATION_REQUEST_HEAD, '')));
-        else { const en = source.match(/(?:choose|use|pick)\s+(.{1,40}?)\s*,?\s+or\s+(.{1,40})$/i); if (en) raw = [en[1], en[2]].map(trimWrappedQuotes); }
+        else {
+          // English states the choice either as an instruction (Choose A or B) or as
+          // a question whose frame (Which … prefer / Shall I …) already names the
+          // alternatives; the frame is not part of either option.
+          const en = source.match(/(?:choose|use|pick)\s+(.{1,40}?)\s*,?\s+or\s+(.{1,40})$/i)
+            || source.match(/(?:which|what)(?:\s+one)?\s+(?:would|do|shall|should)\s+(?:you\s+)?(?:prefer|like|choose|pick|want)[:：]?\s*(.{1,80}?)\s*,?\s+or\s+(.{1,80}?)\s*[?？]?\s*$/i)
+            || source.match(/(?:shall|should)\s+i\s+(.{1,60}?)\s*,?\s+or\s+(.{1,60}?)\s*[?？]?\s*$/i);
+          if (en) raw = [en[1], en[2]].map(value => trimWrappedQuotes(value.trim()));
+        }
       }
       if (!raw || raw.length < 2 || raw.length > 8 || raw.some(item => item.length < 1 || item.length > 80) || new Set(raw).size !== raw.length) return [];
       return raw;
@@ -201,15 +209,16 @@ window.__ModuleLoader__.load({
       if (/^(?:你已经|你(?:现在|目前|平时)?用\s|为什么|是否所有)|难道/.test(body)) return [];
       const legacy = extractCandidates(body);
       if (legacy.length) return legacy;
-      // "要么全部重跑，要么先只跑 parser，你选哪个？" names the pair inline and closes
-      // with an explicit choice question, so both branches are supplied alternatives.
-      // Report prose with 要么…要么… but no such closing question never reaches here,
-      // because only question segments are parsed.
-      const either = body.match(/^(?:你|您)?(?:要么|或者)\s*([^，,]+)[，,]\s*(?:要么|或者)\s*([^，,]+?)[，,]?\s*(?:你|您)?(?:要|选|挑|点|定)(?:哪个|哪一个|哪一条|哪项|哪样|一个|一条)/);
-      if (either) {
-        const values = [either[1], either[2]].map(value => trimWrappedQuotes(value.trim()));
-        return validChoices(values) ? values : [];
-      }
+      // A leading clause may introduce the pair ("这里两条路：要么A，要么B"), the pair
+      // may carry more than two branches, and branches may be split by 分号 or 顿号.
+      // The closing choice question is what turns them into supplied alternatives, so
+      // it is required; report prose with 要么…要么… never ends with one.
+      const segments = body.split(/\s*[，,；;、]\s*/).map(text => text.trim()).filter(Boolean);
+      const branches = segments.map(text => text.replace(/^[^：:]{0,20}[：:]\s*/, ''))
+        .filter(text => /^(?:要么|或者)\s*\S/.test(text))
+        .map(text => trimWrappedQuotes(text.replace(/^(?:要么|或者)\s*/, '').trim()));
+      const asks = segments.some(text => /^(?:你|您)?(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选|挑|点|定|倾向|偏|决定)\s*(?:哪个|哪一个|哪一条|哪一条路|哪项|哪样|哪一样|一个|一条)$/.test(text));
+      if (branches.length >= 2 && asks) return validChoices(branches) ? branches : [];
       const parts = body.split(/\s*[，,]?\s*(?:还是|或者)\s*/);
       if (parts.length !== 2) return [];
       // The addressee and an explicit choose verb introduce the supplied
@@ -217,9 +226,21 @@ window.__ModuleLoader__.load({
       // the option as a whole (你选「X」还是「Y」), so they are removed before the
       // action test instead of after it.
       let left = parts[0].replace(/^(?:另外[，,]\s*)?(?:这次|这部分)?\s*/, '')
-        .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|用|定|决定)?\s*/, '')
+        .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|倾向|偏|用|定|决定)?\s*/, '')
         .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
       let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '');
+      // A preference verb asks which of the two named modes the user wants, so the
+    // pair is a supplied alternative even when both sides are bare nouns. 选/挑 are
+    // deliberately absent: a bare-noun pair behind them may just as well be report
+    // items (你选图片还是表格), and only a named operation opens that gate.
+      // Brackets are removed before trimWrappedQuotes, which strips any trailing
+      // bracket character on its own and would leave 实时同步（代价小 unbalanced.
+      const preference = /^(?:另外[，,]\s*)?(?:这次|这部分)?\s*(?:你|您)?(?:现在|接下来|这次)?\s*(?:更)?\s*(?:倾向于?|偏好|中意|喜欢)\s*\S/.test(parts[0].trim());
+      if (preference) {
+        const bare = text => String(text).replace(/[（(][^（()）]*[）)]/g, ' ').replace(/\s+/g, ' ').trim();
+        const strippedLeft = bare(left), strippedRight = bare(right);
+        if (strippedLeft && strippedRight) { left = strippedLeft; right = strippedRight; }
+      }
       left = trimWrappedQuotes(left);
       right = trimWrappedQuotes(right);
       // Share an explicit operation only for a bare object on the right (图片/表格).
@@ -232,7 +253,8 @@ window.__ModuleLoader__.load({
       // An alternative request needs a named operation on the left, never a bare
       // noun. isActionOption admits verbs the picker list uses but ACTION omits
       // (改…, 按…), so 改单模型重跑还是按原方式重试 is a supplied pair.
-      if (!ACTION.test(left) && !isActionOption(left) && !output) return [];
+      const short = text => Boolean(text) && text.length <= 24 && !/[？?。！!]|哪个|哪一|哪条|哪项/.test(text);
+      if (!ACTION.test(left) && !isActionOption(left) && !output && !(preference && short(left) && short(right))) return [];
       const values = [left, right].map(trimWrappedQuotes);
       return validChoices(values) ? values : [];
     }
