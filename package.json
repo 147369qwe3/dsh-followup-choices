@@ -13,6 +13,7 @@
   "files": ["index.js", "client.js", "client.entry.js", "parser.js", "build-client.mjs", "cordis.patch.yml", "README.md", "locale/*.json", "icon.svg"],
   "scripts": {
     "build": "node build-client.mjs",
+    "build:check": "node build-client.mjs --check",
     "test": "node --test test/parser.test.mjs test/client-bundle.test.mjs test/coverage.test.mjs"
   },
   "dsh": {
