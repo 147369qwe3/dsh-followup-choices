@@ -236,6 +236,11 @@ test('shipped component hides literal and natural confirmations inside examples,
 test('bundle renders general confirmations and natural alternatives as draft-only buttons', () => {
   assertDraftButtons('要我把这些日志整理成文档吗？说明：原文件保留。', ['把这些日志整理成文档', '暂不整理']);
   assertDraftButtons('先处理图片还是表格？我会从你选的部分开始。', ['先处理图片', '先处理表格']);
+  // An explicit choose verb introduces wrapped alternatives; neither the verb nor
+  // the wrapping quotes belong to an option (field report on 2026-12-14).
+  assertDraftButtons('你选「改单模型重跑」还是「按原方式重试」？', ['改单模型重跑', '按原方式重试']);
+  assertDraftButtons('你要处理图片还是表格？', ['处理图片', '处理表格']);
+  assertDraftButtons('改单模型重跑还是按原方式重试？', ['改单模型重跑', '按原方式重试']);
   // Approved migration: old ['1','2']; no explicit numeric reply code, so retain action bodies.
   assertDraftButtons('你希望先做哪一项？\n1）检查\n2）修复\n\n选好后继续。', ['检查', '修复']);
 });
@@ -252,7 +257,10 @@ test('bundle repair preserves negative constraints and confirmation scope', () =
 
 test('bundle repair rejects factual judgments, personal lists and prohibited literal replies', () => {
   const { plugin, render } = loadClient(), { Component } = applyClient(plugin);
-  for (const text of ['你住在北京吗？\nA. 是\nB. 不是', '要我删除备份是否安全？', '使用红色还是蓝色表示什么含义？', '选择删除还是保留有什么区别？', '不需要回复‘继续’即可', '别回复‘继续’即可', '禁止回复‘继续’即可', '你现在用 Windows 还是 macOS？']) {
+  for (const text of ['你住在北京吗？\nA. 是\nB. 不是', '要我删除备份是否安全？', '使用红色还是蓝色表示什么含义？', '选择删除还是保留有什么区别？', '不需要回复‘继续’即可', '别回复‘继续’即可', '禁止回复‘继续’即可', '你现在用 Windows 还是 macOS？',
+    // A bare noun pair after a choose verb names no operation, so it stays
+    // conservative rather than offering 图片/表格 as drafts.
+    '你选图片还是表格？']) {
     const scenario = propsFor(text);
     assert.equal(render(Component, scenario.props), null, text);
     assert.deepEqual(scenario.calls, []);

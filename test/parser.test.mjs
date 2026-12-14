@@ -581,6 +581,18 @@ test('repair: literal negation is scoped before reading its operand', () => {
   for (const prefix of ['', '请', '如果确认无误，']) assert.deepEqual(parse(prefix + '回复‘选择红色’即可').candidates, ['选择红色']);
 });
 
+test('repair: explicit choose verbs supply alternatives without the verb or quotes', () => {
+  // Field report: 你选「改单模型重跑」还是「按原方式重试」？ rendered no card.
+  for (const [text, candidates] of [
+    ['你选「改单模型重跑」还是「按原方式重试」？', ['改单模型重跑', '按原方式重试']],
+    ['你选改单模型重跑还是按原方式重试？', ['改单模型重跑', '按原方式重试']],
+    ['改单模型重跑还是按原方式重试？', ['改单模型重跑', '按原方式重试']],
+    ['你要处理图片还是表格？', ['处理图片', '处理表格']],
+  ]) assert.deepEqual(parse(text).candidates, candidates, text);
+  // A bare noun pair still names no operation, and the closed tier grammar stays intact.
+  for (const text of ['你选图片还是表格？', '你选哪个文件夹？']) assert.equal(hasChoices(parse(text)), false, text);
+});
+
 test('repair: prospective viewing choices and trailing quotes stay actionable', () => {
   for (const [text, candidates] of [['你想先看摘要还是先看原文？', ['先看摘要', '先看原文']], ['你现在希望先看报告还是先看日志？', ['先看报告', '先看日志']]]) assert.deepEqual(parse(text).candidates, candidates);
   for (const suffix of ['\n\n> 附注：原文件不会改动。', '\n\n> 要我删除备份吗？', '\n\n“这只是一段说明。”']) assert.deepEqual(parse('要我继续生成报告吗？' + suffix).candidates, ['继续生成报告', '暂不继续']);

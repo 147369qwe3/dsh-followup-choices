@@ -203,16 +203,27 @@ window.__ModuleLoader__.load({
       if (legacy.length) return legacy;
       const parts = body.split(/\s*[，,]?\s*(?:还是|或者)\s*/);
       if (parts.length !== 2) return [];
-      let left = parts[0].replace(/^(?:另外[，,]\s*)?(?:这次|这部分)?\s*(?:你(?:现在|接下来|这次)?(?:更)?(?:想|希望|打算)|要我|我该|请)?\s*/, '').replace(/^要(?=继续)/, '');
-      let right = parts[1].replace(/^要(?=调整)/, '');
+      // The addressee and an explicit choose verb introduce the supplied
+      // alternatives; neither is part of either option. Wrapping quotes belong to
+      // the option as a whole (你选「X」还是「Y」), so they are removed before the
+      // action test instead of after it.
+      let left = parts[0].replace(/^(?:另外[，,]\s*)?(?:这次|这部分)?\s*/, '')
+        .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|用|定|决定)?\s*/, '')
+        .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
+      let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '');
+      left = trimWrappedQuotes(left);
+      right = trimWrappedQuotes(right);
       // Share an explicit operation only for a bare object on the right (图片/表格).
       const operation = left.match(/^(先处理|处理|先看|看|保留|选择|选用|采用|用|选)(.+)$/);
-      if (operation && !ACTION.test(right)) right = operation[1] + right;
+      if (operation && !ACTION.test(right) && !isActionOption(right)) right = operation[1] + right;
       // A prospective output-format request has an explicit deliverable and 要/用;
       // unlike a personal-state question (你用 Windows...), it asks for a choice.
       const output = left.match(/^(?:这份|最终|输出的)?(?:报告|文档|摘要|预览|材料|结果)(?:要|用)(.+)$/);
       if (output) left = output[1];
-      if (!ACTION.test(left) && !output) return [];
+      // An alternative request needs a named operation on the left, never a bare
+      // noun. isActionOption admits verbs the picker list uses but ACTION omits
+      // (改…, 按…), so 改单模型重跑还是按原方式重试 is a supplied pair.
+      if (!ACTION.test(left) && !isActionOption(left) && !output) return [];
       const values = [left, right].map(trimWrappedQuotes);
       return validChoices(values) ? values : [];
     }
