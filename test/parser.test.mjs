@@ -961,6 +961,31 @@ test('enumeration frames and bracketed letter markers supply their own pair', ()
   }
 });
 
+test('plan, prefer, suggest and inline 二选一 frames name their own pair', () => {
+  for (const text of ['方案 A：先改代码；方案 B：先补测试。',
+    '方案 A：先改代码\n方案 B：先补测试',
+    '首选先改代码，备选先补测试。',
+    '我建议先改代码，或者先补测试。',
+    '二选一：先改代码，还是先补测试。']) {
+    assert.deepEqual(parse(text)?.candidates, ['先改代码', '先补测试'], text);
+  }
+  // One plan under a repeated label is not a pair, and advice for reading is not
+  // an operation the user can authorize.
+  for (const text of ['方案 A：先改代码；方案 A：先补测试。',
+    '我建议先看一眼文档，或者问问人。']) {
+    assert.deepEqual(parse(text)?.candidates ?? [], [], text);
+  }
+  // A frame that swallowed a second clause leaves the branches to the follow-up
+  // ask instead of cutting the option in half.
+  assert.deepEqual(parse('二选一：提交，或者暂停。你说哪个，或者要不要先停着。')?.candidates,
+    ['提交', '暂停', '先停着']);
+  // 你选一下 heads a numbered list, a question frame in front of the first branch
+  // is not part of the option, and a trailing hand-back frame names the addressee.
+  assert.deepEqual(parse('你选一下：\n1. 先改代码\n2. 先补测试')?.candidates, ['先改代码', '先补测试']);
+  assert.deepEqual(parse('先做哪个：改代码还是补测试？')?.candidates, ['改代码', '补测试']);
+  assert.deepEqual(parse('先改代码，还是先补测试，你定？')?.candidates, ['先改代码', '先补测试']);
+});
+
 test('numbering markers and choice-headed numbered lists open as options', () => {
   // 汉字序号, bracketed numbers and fullwidth digits are all list markers.
   assert.deepEqual(parse('你选哪个：\n一、修复日志\n二、手动处理\n三、先停')?.candidates,

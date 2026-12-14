@@ -200,21 +200,40 @@ function questionSegments(source) {
 function validChoices(values) {
   return values.length >= 2 && values.length <= 8 && values.every(value => value && value.length <= 160) && new Set(values).size === values.length;
 }
-// Four everyday enumeration frames name both branches themselves: 你可以…也可以…,
-// 一是…二是…, 第一，…；第二，… and 做法一：…；做法二：…. The frame replaces the
-// closing choice question, so no trailing 你选哪个 is required.
+// Everyday enumeration frames name both branches themselves: 你可以…也可以…,
+// 一是…二是…, 第一，…；第二，…, 做法一：…；做法二：…, 方案A：…；方案B：…,
+// 首选…，备选…, 建议…，或者… and 二选一：…，还是…. The frame replaces the closing
+// choice question, so no trailing 你选哪个 is required. Each reader returns the two
+// branches it matched, or null when the shape does not apply.
 const ENUMERATION_LABELS = '(?:做法|方案|办法|思路|路径|选项|选择)';
+const ENUMERATION_LABELS_CLASS = '[A-Za-z一二三四五六七八九1-9]';
 const ENUMERATION_FRAMES = [
-  /^(?:你|您)?(?:也)?(?:可以|可)\s*(.{1,40}?)\s*[，,]\s*(?:也|还)(?:可以|可|能)\s*(.{1,40}?)\s*[。.]?$/,
-  /^第?[一1][是、,，:：]\s*(.{1,40}?)\s*[，,；;]\s*第?[二2][是、,，:：]\s*(.{1,40}?)\s*[。.]?$/,
-  /^第一\s*[，,：:]\s*(.{1,40}?)\s*[；;]\s*第二\s*[，,：:]\s*(.{1,40}?)\s*[。.]?$/,
-  new RegExp(`^${ENUMERATION_LABELS}一\\s*[：:]\\s*(.{1,40}?)\\s*[；;]\\s*${ENUMERATION_LABELS}二\\s*[：:]\\s*(.{1,40}?)\\s*[。.]?$`),
+  body => body.match(/^(?:你|您)?(?:也)?(?:可以|可)\s*(.{1,40}?)\s*[，,]\s*(?:也|还)(?:可以|可|能)\s*(.{1,40}?)\s*[。.]?$/),
+  body => body.match(/^第?[一1][是、,，:：]\s*(.{1,40}?)\s*[，,；;]\s*第?[二2][是、,，:：]\s*(.{1,40}?)\s*[。.]?$/),
+  body => body.match(/^第一\s*[，,：:]\s*(.{1,40}?)\s*[；;]\s*第二\s*[，,：:]\s*(.{1,40}?)\s*[。.]?$/),
+  body => body.match(new RegExp(`^${ENUMERATION_LABELS}一\\s*[：:]\\s*(.{1,40}?)\\s*[；;]\\s*${ENUMERATION_LABELS}二\\s*[：:]\\s*(.{1,40}?)\\s*[。.]?$`)),
+  // Two plan branches may carry their own labels (方案 A：…；方案 B：…), possibly on
+  // separate lines, which enumerationRequests joins with a space.
+  body => body.match(new RegExp(`^${ENUMERATION_LABELS}\\s*(${ENUMERATION_LABELS_CLASS})\\s*[：:]\\s*(.{1,50}?)\\s*(?:[；;，,]|\\s+)\\s*${ENUMERATION_LABELS}\\s*(${ENUMERATION_LABELS_CLASS})\\s*[：:]\\s*(.{1,50}?)\\s*[。.]?$`)),
+  body => body.match(/^首选\s*(.{1,50}?)\s*[，,；;]\s*备选\s*(.{1,50}?)\s*[。.]?$/),
+  body => body.match(/^(?:我)?建议\s*(.{1,50}?)\s*[，,]\s*(?:或者|还是|也可以|也可以考虑)\s*(.{1,50}?)\s*[。.]?$/),
+  body => body.match(/^二选一\s*[：:]\s*(.{1,50}?)\s*[，,]\s*(?:还是|或者)\s*(.{1,50}?)\s*[。.]?$/),
 ];
 function frameChoices(body) {
-  for (const pattern of ENUMERATION_FRAMES) {
-    const match = body.match(pattern);
+  for (const frame of ENUMERATION_FRAMES) {
+    const match = frame(body);
     if (!match) continue;
-    const values = [match[1], match[2]].map(text => trimWrappedQuotes(text.trim()));
+    // The labelled-plan reader captures both labels; equal labels name one plan,
+    // not a pair.
+    if (match.length === 5 && match[1] === match[3]) return [];
+    // A trailing hand-back frame (…，你定) names the addressee, not the branch.
+    const handBack = /[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/;
+    const values = (match.length === 5 ? [match[2], match[4]] : [match[1], match[2]])
+      .map(text => trimWrappedQuotes(text.trim().replace(handBack, '').trim()));
+    // A branch that spans a sentence boundary means the frame swallowed a second
+    // clause (二选一：提交，或者暂停。你说哪个，或者要不要先停着。); the follow-up
+    // ask owns those extra branches, so this reader must not answer for it.
+    if (values.some(text => /[。！!]/.test(text))) return null;
     // A three-item run (一是…二是…三是…) has no two-option frame; leaving it
     // closed is safer than swallowing the third item into the second option.
     const thirdLabel = /(?:第?[一二三四五六七八九十][是、,，:：])|(?:(?:做法|方案|办法|思路|路径|选项|选择)[一二三四五六七八九十])/;
@@ -260,9 +279,14 @@ function naturalChoices(question) {
   let left = parts[0].replace(/^(?:另外[，,]\s*)?(?:这次|这部分)?\s*/, '')
     .replace(/^(?:明天|今天|今晚|明早|下午|上午|稍后|回头|下周|本周)\s*/, '')
     .replace(/^(?:你|您)?(?:说的|想要的|选的|问的|挑的)\s*/, '')
+    // A question frame may front the first branch (先做哪个：改代码还是补测试);
+    // it asks which of the branches, which is the pair itself, not an option.
+    .replace(/^[^：:]{0,12}哪(?:一)?(?:个|项|条|条路|步|样)?[^：:]{0,6}[：:]\s*/, '')
     .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|倾向|偏|用|定|决定)?\s*/, '')
     .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
-  let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '');
+  let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '')
+    // A trailing hand-back frame names the addressee, not the option.
+    .replace(/[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?\s*$/, '');
   // A choose or preference verb asks which of the two named things the user
   // wants, so the pair is a supplied alternative even when both sides are bare
   // nouns (你选图片还是表格). The 20-character cap and the rejection of 哪个/哪一
@@ -289,7 +313,7 @@ function naturalChoices(question) {
   // (改…, 按…), so 改单模型重跑还是按原方式重试 is a supplied pair.
   const short = text => Boolean(text) && text.length <= 24 && !/[？?。！!]|哪个|哪一|哪条|哪项/.test(text);
   if (!ACTION.test(left) && !isActionOption(left) && !output && !(addressed && short(left) && short(right))) return [];
-  const values = [left, right].map(trimWrappedQuotes);
+  const values = [left, right].map(text => trimWrappedQuotes(String(text).replace(/[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/, '').trim()));
   return validChoices(values) ? values : [];
 }
 function isListChoiceRequest(question) {
@@ -439,7 +463,7 @@ const CHOICE_SLOTS = {
   polite: '(?:(?:请|麻烦|劳烦)[，,\\s]*)*',
   subject: '(?:(?:由)?[你您](?:来)?|请(?:你|您)?|麻烦(?:你|您)?)',
   core: '(?:选择|挑选|点选|决定|选定|拍板|拿主意|选|挑|点|定)',
-  object: '(?:哪(?:一)?(?:个|项|条|种|步|档|份)|一(?:个|条)|其一|这些方案|接下来执行哪一步)',
+  object: '(?:哪(?:一)?(?:个|项|条|种|步|档|份)|一(?:个|条|下)|其一|这些方案|接下来执行哪一步)',
 };
 function choiceIntent(text) {
   const question = choiceDisplay(text).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, '').trim(), { time, polite, subject, core, object } = CHOICE_SLOTS;
