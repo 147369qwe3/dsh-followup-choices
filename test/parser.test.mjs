@@ -460,6 +460,16 @@ test('labeled replies require a choice cue or instruction and allow trailing exp
   }
 });
 
+test('reply-label instructions constrain an existing choice owner and never create one', () => {
+  const declarative = '**你现在能看到输入框附近的回复选项卡片。**\n\nA. 看到了，选项可以点击\nB. 没看到卡片\n\n请回复 A 或 B。';
+  const numberedTitle = '你挑一条路：\n\n1. 修复构建器\n\n2. 先暂停\n\n请回复1或2。';
+  assert.equal(hasChoices(parse(declarative)), false, 'a label instruction cannot convert a statement into a question');
+  assert.deepEqual(parse(numberedTitle)?.candidates || [], [], 'a generic heading plus matching numeric instruction is not an owner');
+  assert.deepEqual(parse(screenshot), {
+    question: '你现在能看到输入框附近的回复选项卡片吗？', candidates: ['A', 'B'], prompt: true, origin: 'explicit-options',
+  });
+});
+
 test('all prompt forms reject quoted/code/documentation examples', () => {
   for (const prompt of [screenshot, '请确认计划，或者提出修改意见？', '要我继续做，还是要调整？', '你可以选择红色还是蓝色吗？', '回复‘继续’即可']) {
     for (const value of [prompt.split('\n').map(line => '> ' + line).join('\n'),
@@ -1107,4 +1117,75 @@ test('table options accept 选择 and 路径 column headers as labels', () => {
     const table = '你挑一个：\n\n| ' + column + ' | 代价 |\n| --- | --- |\n| A | 小改 |\n| B | 大改 |\n\n请回复 A 或 B。';
     assert.deepEqual(parse(table)?.candidates, ['A', 'B'], column);
   }
+});
+
+test('explicit headers keep their card across a trailing paragraph', () => {
+  const pad = (n) => '检查项'.repeat(n);
+  // A long numbered body opens only when an instruction names its markers, so
+  // the header has to survive both the length guard and a prose tail.
+  const longBody = '1. **先改解析器**：' + pad(120) + '\n\n2. **先补回归**：' + pad(120);
+  const twoItems = '1. **先改解析器**：说明。\n\n2. **先补回归**：说明。';
+  const bullets = '- A：先改解析器，让半数候选落回草稿。\n- B：先补回归，把边界写成断言。';
+  for (const [text, question] of [
+    // The header ends in 1/2 labels but opens with a courtesy frame: the
+    // courtesy is dropped once, the same way replyInstruction drops it.
+    ['两条路，麻烦你选 1 或 2：\n\n' + twoItems, '两条路'],
+    ['麻烦你选 1 或 2：\n\n' + twoItems, '麻烦你选 1 或 2'],
+    // 回 1 或 2 告诉我 is the reply instruction, so the header is 你定.
+    ['麻烦你定，回 1 或 2 告诉我：\n\n' + twoItems, '你定'],
+    // Prose after the list is not a second instruction.
+    ['两条路，麻烦你选 1 或 2：\n\n' + twoItems + '\n\n补充说明：两条都能回滚。', '两条路'],
+    ['回 1 或 2 告诉我：\n\n' + longBody + '\n\n我先不动手，等你消息。', '回 1 或 2 告诉我'],
+  ]) {
+    assert.equal(parse(text)?.question, question, text);
+    assert.deepEqual(parse(text)?.candidates, ['1', '2'], text);
+  }
+  // A long report-like body keeps its three markers and its header once the
+  // instruction names them, even with a sentence trailing the list.
+  const verbose = '这三条我还没修，你回一个「1」「2」「3」就行。\n\n' +
+    '1. **要么句式**：' + pad(40) + '\n\n2. **裸表**：' + pad(40) + '\n\n3. **指令在前**：' + pad(40) +
+    '\n\n贴回来我再看。';
+  assert.equal(parse(verbose)?.question, '这三条我还没修');
+  assert.deepEqual(parse(verbose)?.candidates, ['1', '2', '3']);
+  // Declaration headers answer with their markers and read as headers.
+  assert.equal(parse('两条：\n\n' + bullets + '\n\n我等你消息。')?.question, '两条：');
+  assert.deepEqual(parse('两条：\n\n' + bullets + '\n\n我等你消息。')?.candidates, ['A', 'B']);
+  assert.deepEqual(parse('下列两条任选一条：\n\n- A：先改解析器。\n- B：先补回归。\n\n你回哪个都行。')?.candidates,
+    ['A', 'B']);
+  assert.deepEqual(parse('两条路：\n\n' + bullets + '\n\n你选一个我就开工。')?.candidates, ['A', 'B']);
+  assert.deepEqual(parse('可选方案：\n\n1. 先改解析器\n2. 先补回归\n\n做完告诉我。')?.candidates, ['1', '2']);
+  assert.deepEqual(parse('你定：\n\n- A：小改\n- B：大改\n\n定了就回我。')?.candidates, ['A', 'B']);
+  // A trailing instruction that names the same markers confirms the card.
+  assert.deepEqual(parse('两条：\n\n' + bullets + '\n\n回 A 或 B 就行。')?.candidates, ['A', 'B']);
+  assert.deepEqual(parse('两条：\n\n1. 小改\n2. 大改\n\n回 1 或 2 就行。')?.candidates, ['1', '2']);
+});
+
+test('report sections, mismatched markers and quoted blocks never open a card', () => {
+  const pad = (n) => '检查项'.repeat(n);
+  const bullets = '- A：先改解析器，让半数候选落回草稿。\n- B：先补回归，把边界写成断言。';
+  const twoItems = '1. **先改解析器**：说明。\n\n2. **先补回归**：说明。';
+  for (const text of [
+    // A report/summary/plan section is prose, whatever its markers look like.
+    '报告：\n\n' + bullets + '\n\n附注：以上两条都能回滚。',
+    '执行步骤：\n\n1. 先改解析器\n2. 先补回归\n\n完成后贴日志。',
+    '计划如下：\n\n1. 先改解析器\n2. 先补回归',
+    '说明：\n\n- A：改解析器。\n- B：补回归。\n\n以上。',
+    // 按顺序/依次 refuse to name alternatives.
+    '两条路，按顺序走：\n\n1. 先改解析器\n2. 先补回归',
+    // A whole quoted block reports someone else's text.
+    '“两条：\n\n- A：小改\n- B：大改\n\n尾注：两条都能回滚。”',
+    '「两条：\n\n- A：小改\n- B：大改\n\n尾注：两条都能回滚。」',
+    '"两条：\n\n- A：小改\n- B：大改\n\n尾注。"',
+    // No instruction at all: long numbered prose stays a section.
+    '1. **先改解析器**：' + pad(120) + '\n\n2. **先补回归**：' + pad(120) + '\n\n3. 最后收口',
+  ]) {
+    assert.equal(parse(text), null, text);
+  }
+  // N7: the header asks for 5/6 while the markers are 1/2.
+  assert.equal(parse('两条路，回 5 或 6 告诉我：\n\n' + twoItems), null);
+  // The same mismatch on a letter list asks for markers that do not exist.
+  assert.equal(parse('两条：\n\n' + bullets + '\n\n请回复 3 或 4。'), null);
+  // A bare letter list and a yes/no question are not options either.
+  assert.deepEqual(parse('A. 先改代码\nB. 先补测试\n\n这两条你挑。')?.candidates ?? [], []);
+  assert.deepEqual(parse('文件是否存在？\n\n- 是\n- 否')?.candidates ?? [], []);
 });

@@ -293,6 +293,18 @@ test('bundle repair rejects factual judgments, personal lists and prohibited lit
   assertDraftButtons('如果确认无误，回复‘选择红色’即可', ['选择红色']);
 });
 
+test('bundle reply-label instructions cannot invent a choice owner', () => {
+  const declarative = '**你现在能看到输入框附近的回复选项卡片。**\n\nA. 看到了，选项可以点击\nB. 没看到卡片\n\n请回复 A 或 B。';
+  const numberedTitle = '你挑一条路：\n\n1. 修复构建器\n\n2. 先暂停\n\n请回复1或2。';
+  const { plugin, render } = loadClient(), { Component } = applyClient(plugin);
+  for (const text of [declarative, numberedTitle]) {
+    const scenario = propsFor(text);
+    assert.equal(render(Component, scenario.props), null, text);
+    assert.deepEqual(scenario.calls, []);
+  }
+  assertDraftButtons(screenshot, ['A', 'B']);
+});
+
 test('bundle round3 distinguishes request objects from factual predicates and selected state', () => {
   assertDraftButtons('要我检查已经下载的文件吗？', ['检查已经下载的文件', '暂不检查']);
   assertDraftButtons('要我整理你已经提供的资料，还是先检查引用？', ['整理你已经提供的资料', '先检查引用']);

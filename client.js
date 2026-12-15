@@ -346,12 +346,20 @@ window.__ModuleLoader__.load({
         // An 二选一 header names the pair itself (二选一：提交还是暂停？).
         .replace(/^(?:二|两|三)选一\s*[：:]\s*/, '')
         .replace(/^[^：:]{0,12}哪(?:一)?(?:个|项|条|条路|步|样)?[^：:]{0,6}[：:]\s*/, '')
-        .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|倾向|偏|用|定|决定)?\s*/, '')
+        // 你是想先改代码还是先补测试 keeps a copula between the address and the verb.
+        .replace(/^(?:你|您)(?:现在|接下来|这次)?\s*(?:是|在)?\s*(?:更)?\s*(?:要|想|希望|打算|选择|选用|采用|选|挑|倾向|偏|用|定|决定)?\s*/, '')
         .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
       let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '')
         // A trailing hand-back frame names the addressee, not the option.
         .replace(/[，,]?\s*(?:(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?|二选一)\s*$/, '')
         .replace(/[，,]?\s*(?:你|您)(?:来)?(?:说|说说)(?:吧|了算)?\s*$/, '');
+      // A separator left dangling by the split and a bare modal in front of a label are
+      // punctuation and grammar, not part of the option (要 A 还是 B / 先改代码；还是…).
+      const tidy = text => text.replace(/[，,；;、]\s*$/, '').trim()
+        .replace(/^(?:要|想|选|挑|用|走)\s+(?=[A-Za-z0-9一二三四五六七八九]{1,2}$)/, '')
+        .replace(/[（(](?:推荐|备选|可选|推荐项|备选项)[）)]\s*$/, '').trim();
+      left = tidy(left);
+      right = tidy(right);
       // A choose or preference verb asks which of the two named things the user
       // wants, so the pair is a supplied alternative even when both sides are bare
       // nouns (你选图片还是表格). The 20-character cap and the rejection of 哪个/哪一
@@ -561,16 +569,45 @@ window.__ModuleLoader__.load({
       // Only single-character tokens can be item labels; a connective such as "or"
       // is a word, not a marker, and must not turn an exact instruction into a mismatch.
       const labels = (spoken.match(/[A-Za-z0-9①-⑨]+/g) || []).filter(token => token.length === 1);
-      if (!labels.length) {
-        const ordinals = spoken.match(/第(?:一|二|三|四|五|六|七|八|九|1|2|3|4|5|6|7|8|9)(?:个|项|条|种|方案|选项)?/g) || [];
-        if (ordinals.length === markers.length) return { labels: markers, clause: sentence };
-      }
+      const ordinals = spoken.match(/第(?:一|二|三|四|五|六|七|八|九|1|2|3|4|5|6|7|8|9)(?:个|项|条|种|方案|选项)?/g) || [];
+      if (!labels.length && ordinals.length === markers.length) return { labels: markers, clause: sentence };
       if (labels.length !== markers.length || labels.slice().sort().join('|') !== markers.slice().sort().join('|')) {
+        // A sentence that names no label contradicts nothing: 回滚/说明/贴回来 merely
+        // contain a reply character, and a hand-back tail (你回哪个都行) names no
+        // marker of its own. Only a sentence with labels or ordinals can disagree.
+        if (!labels.length && !ordinals.length) return undefined;
         // An explicit 回复/回 instruction naming other labels contradicts the list, so
         // the whole group stays out instead of falling back to its item bodies.
         return /(?:回复|回|reply|respond)/i.test(sentence) ? 'mismatch' : undefined;
       }
       return { labels: markers, clause: sentence };
+    }
+    // The clause in front of the reply verb names the choice; the polite head, the
+    // addressee and the adverb that introduced the instruction are not part of it.
+    // Stripping repeats because "两条路，麻烦你选 1 或 2：" carries both, and a clause
+    // with nothing left makes the whole instruction line the question instead.
+    function instructionClause(line) {
+      const verb = (() => {
+        for (const pattern of [/回复|回/, /拍板|选|挑|告诉|说/, /定/]) {
+          const at = line.search(pattern);
+          if (at >= 0) return at;
+        }
+        return -1;
+      })();
+      let rest = (verb < 0 ? '' : line.slice(0, verb)).replace(/^[\s，,、：:；;]+/, '');
+      // 麻烦/请 at the head is politeness, not the choice: 麻烦你定，回 … → 你定.
+      rest = rest.replace(/^(?:麻烦|劳烦|请)[\s，,、：:；;]*/, '');
+      for (;;) {
+        const trimmed = rest.replace(/[\s，,、：:；;]*(?:你|您|请|麻烦|直接|先|那么|那|就|吧|呢)[\s，,、：:；;]*$/, '').trim();
+        if (trimmed === rest.trim()) break;
+        rest = trimmed;
+      }
+      rest = rest.replace(/[\s，,、：:；;]+$/, '').trim();
+      if (rest.length >= 2) return rest;
+      // An instruction-only header ("回 1 或 2 告诉我：") leaves no clause to name the
+      // choice, so the instruction itself becomes the question.
+      const whole = line.replace(/[\s，,、：:；;]+$/, '').trim();
+      return whole.length >= 2 ? whole : '';
     }
     function replyInstruction(scan, group) {
       const markers = group.items.map(item => item.marker);
@@ -584,39 +621,16 @@ window.__ModuleLoader__.load({
       const paragraph = (scan.raw.slice(0, group.span.start).replace(/\s+$/, '').split(/\n\s*\n/).at(-1) || '').replace(/^\s+/, '');
       const headerLine = (paragraph.split('\n').map(text => text.trim()).filter(Boolean).at(-1) || '');
       const before = parseInstructionLine(headerLine, markers);
+      // A header instruction that names other labels contradicts the list, exactly as a
+      // trailing one does; neither may fall back to the item bodies.
+      if (before === 'mismatch') return 'mismatch';
       if (before) {
         // Only the clause from the instruction word on is dropped, so a header such as
         // "两条路，回 1 或 2 告诉我：" still names the choice as "两条路".
         // Strong reply verbs win over the 定 in "你定", so "你定，回 1 或 2 告诉我："
         // still names the choice as "你定" instead of leaving an empty clause.
-        const verb = (() => {
-          for (const group of [/回复|回/, /拍板|选|挑|告诉|说/, /定/]) {
-            const at = headerLine.search(group);
-            if (at >= 0) return at;
-          }
-          return -1;
-        })();
-        // The leading address is kept: "你定，回 1 或 2" names the choice as "你定",
-        // so only the trailing address/adverb introduced by the instruction is dropped.
-        let rest = (verb < 0 ? '' : headerLine.slice(0, verb)).replace(/^[\s，,、：:；;]+/, '');
-        // The address or adverb that introduced the instruction is not part of the
-        // choice it names ("两条路，麻烦你选 1 或 2：" still reads as "两条路").
-        for (;;) {
-          const trimmed = rest.replace(/[\s，,、：:；;]*(?:你|您|请|麻烦|直接|先|那么|那|就|吧|呢)[\s，,、：:；;]*$/, '').trim();
-          if (trimmed === rest.trim() || trimmed.length < 2) break;
-          rest = trimmed;
-        }
-        rest = rest.replace(/[\s，,、：:；;]+$/, '').trim();
-        if (rest.length < 2) {
-          // A header that names other labels keeps its previous "no instruction" outcome.
-          if (typeof before === 'string') return undefined;
-          // An instruction-only header ("回 1 或 2 告诉我：") leaves no clause to name the
-          // choice; the instruction itself then becomes the question rather than the
-          // group being dropped. A table or list with no header at all stays unowned.
-          const whole = headerLine.replace(/[\s，,、：:；;]+$/, '').trim();
-          return whole.length >= 2 ? { ...before, question: whole } : undefined;
-        }
-        return { ...before, question: rest };
+        const named = instructionClause(headerLine);
+        return named ? { ...before, question: named } : undefined;
       }
       return after === 'mismatch' ? 'mismatch' : undefined;
     }
@@ -842,29 +856,49 @@ window.__ModuleLoader__.load({
         if (!owner && encoding) {
           const preceding = questionSegments(scan.masked).filter(q=>q.end<=group.span.start && emptyChoiceBridge(scan.masked.slice(q.end,group.span.start).replace(/^[*_]+/,''))).at(-1);
           if (preceding && !isInformationQuestion(preceding.question)) owner={question:choiceDisplay(preceding.question).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g,''),span:{start:preceding.index,end:preceding.end}};
-          // An explicit reply instruction may be the only text around a bare list or
-          // table, in which case the stripped instruction clause names the choice.
-          if (!owner && instruction?.question && !isInformationQuestion(instruction.question)) {
-            const paragraph = scan.raw.slice(0, group.span.start).split(/\n\s*\n/).at(-1) || '';
-            owner = { question: instruction.question, span: { start: Math.max(0, group.span.start - paragraph.length), end: group.span.start } };
+          // A header reply instruction may be the only text that names the choice
+          // ("这三条我还没修，你回一个「1」「2」「3」就行。"). Only a clause read from the
+          // paragraph above the list can supply it; a trailing instruction has none, so
+          // it can never turn a statement into a choice owner.
+          if (!owner && typeof instruction === 'object' && instruction.question && !isInformationQuestion(instruction.question)) {
+            const paragraph = scan.raw.slice(0, group.span.start).replace(/\s+$/, '').split(/\n\s*\n/).at(-1) || '';
+            if (paragraph.trim()) owner = { question: instruction.question, span: { start: Math.max(0, group.span.start - paragraph.length), end: group.span.start } };
           }
         }
         // The paragraph directly above a group may introduce it on its own: a question
         // (这两条走哪条？) or a bare header line (两条：). Markdown puts a blank line
         // between that paragraph and the list, so the separator is trimmed first;
         // otherwise the last segment is empty and nothing is seen.
-        if (!owner && !scan.masked.slice(group.span.end).trim()) {
+        const precedingText=scan.masked.slice(0,group.span.start).replace(/\s+$/, '');
+        const precedingParagraph=precedingText.split(/\n\s*\n/).at(-1) || '';
+        const precedingLine=precedingParagraph.split('\n').map(text=>text.trim()).filter(Boolean).at(-1) || '';
+        const precedingInstruction=parseInstructionLine(precedingLine, group.items.map(item=>item.marker));
+        const explicitHeader = (
+          /(?:两|三|四|五|几)(?:条|个|种|项|个选项)|两条路|两个选项|下列|以下|任选|可选|备选/.test(precedingParagraph)
+          && (/[：:]$/.test(precedingParagraph) || precedingInstruction)
+          || precedingInstruction
+          || /^(?:这样|这么办|那就这样|就这么办|选一个|挑一个|你选一个|你挑一个|请你选|请你定|你来定|你自己定)[吧啊了]?\s*[：:]$/.test(precedingParagraph)
+        );
+        if (!owner && (!scan.masked.slice(group.span.end).trim() || explicitHeader)) {
           const above = scan.masked.slice(0, group.span.start).replace(/\s+$/, '');
           const segment = above.split(/\n\s*\n/).at(-1) ?? '';
           const paragraph = segment.trim();
           const at = { start: Math.max(0, above.length - segment.length), end: group.span.start };
           // A header line names its own items without a question (两条：／下列两条任选一条：
           // ／两条路：). A sequential header (按顺序／依次／步骤) lists steps, not branches.
-          const countHeader = /(?:两|三|四|五|几)(?:条|个|种|项|条路|个选项)|两条路|两个选项|下列|以下|任选|可选|备选/.test(paragraph);
+          const countHeader = /(?:两|三|四|五|几)(?:条|个|种|项|个选项)|两条路|两个选项|下列|以下|任选|可选|备选/.test(paragraph);
           // An offer line (这样吧：／选一个吧：) heads the options it introduces; the items
           // below still have to prove their own intent.
           const offerHeader = /^(?:这样|这么办|那就这样|就这么办|选一个|挑一个|你选一个|你挑一个|请你选|请你定|你来定|你自己定)[吧啊了]?\s*[：:]$/.test(paragraph);
-          const header = paragraph && /[：:]$/.test(paragraph) && (countHeader || offerHeader)
+          // Quoted labels are blanked out of scan.masked, so the instruction and its
+          // clause are read from the raw header line, exactly as replyInstruction does.
+          const rawLine = (scan.raw.slice(0, group.span.start).replace(/\s+$/, '').split(/\n\s*\n/).at(-1) || '')
+            .split('\n').map(text => text.trim()).filter(Boolean).at(-1) || '';
+          const headerInstruction = parseInstructionLine(rawLine, group.items.map(item => item.marker));
+          const headerQuestion = headerInstruction && typeof headerInstruction === 'object' && /[：:]$/.test(paragraph)
+            ? choiceDisplay(instructionClause(rawLine)).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, '')
+            : '';
+          const header = paragraph && /[：:]$/.test(paragraph) && (countHeader || offerHeader || headerQuestion)
             && !/(?:按顺序|依次|顺序执行|步骤|流程|清单)/.test(paragraph) && !isInformationQuestion(paragraph);
           // A bare letter list answers the question above it; letters are the strongest
           // marker of a labelled answer, so no separate instruction is needed. Its cap
@@ -874,7 +908,7 @@ window.__ModuleLoader__.load({
             // A question about the user's own setup (你用哪个浏览器？) asks for a fact,
             // not for the next branch, even when it is phrased as 用哪.
             && !/(?:浏览器|电脑|手机|系统|版本|软件|账号|名字|住在|多大|多久)/.test(paragraph);
-          if ((header || reads) && !isInformationQuestion(paragraph)) owner = { question: choiceDisplay(paragraph).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, ''), span: at };
+          if ((header || reads) && !isInformationQuestion(paragraph)) owner = { question: headerQuestion || choiceDisplay(paragraph).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, ''), span: at };
         }
         if (!owner) continue;
         if (owner.span.end<=group.span.start && scan.raw.slice(owner.span.end,group.span.start).split('\n').some(line=>line.trim() && !/^(?:可选|回答选项|选择项)/.test(line.trim()) && !/^\*{1,2}$/.test(line.trim()))) continue;
@@ -1073,6 +1107,10 @@ window.__ModuleLoader__.load({
         : null;
     }
     function extractQuestion(text) {
+      // A message that is entirely one quoted block is quoted material: its headers and
+      // lists describe someone else's text, so it offers no card of its own.
+      const whole = String(text || '').trim(), closing = { '“': '”', '「': '」', '『': '』', '‘': '’', '"': '"', "'": "'" };
+      if (whole.length >= 2 && closing[whole[0]] === whole.at(-1)) return null;
       const active = activePromptText(text);
       if (active === null) return null;
       const conditional = conditionalSources(text);
