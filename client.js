@@ -272,7 +272,10 @@ window.__ModuleLoader__.load({
       return null;
     }
     function naturalChoices(question) {
-      const body = question.replace(/[？?]$/, '').replace(/[吗么]$/, '').trim();
+      const body = question.replace(/[？?。.]$/, '').replace(/[吗么]$/, '').trim()
+        // A short trailing hand-back may follow an explanatory note. Remove that
+        // note only when it explicitly returns the choice to the addressee.
+        .replace(/[，,]\s*但(?:是)?[^。！？?]{0,48}(?:由)?(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?$/, '');
       if (/^(?:你已经|你(?:现在|目前|平时)?用\s|为什么|是否所有)|难道/.test(body)) return [];
       const legacy = extractCandidates(body);
       if (legacy.length) return legacy;
@@ -351,8 +354,12 @@ window.__ModuleLoader__.load({
         .replace(/^(?:要我|我该|请)\s*/, '').replace(/^要(?=继续)/, '').replace(/^要(?=调整)/, '');
       let right = parts[1].replace(/^要(?=调整)/, '').replace(/^要(?=继续)/, '')
         // A trailing hand-back frame names the addressee, not the option.
-        .replace(/[，,]?\s*(?:(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?|二选一)\s*$/, '')
+        .replace(/[，,]?\s*(?:(?:由)?(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?|二选一)\s*$/, '')
         .replace(/[，,]?\s*(?:你|您)(?:来)?(?:说|说说)(?:吧|了算)?\s*$/, '');
+      // Plan labels identify the alternative, not the action body.
+      const stripPlanLabel = text => text.replace(/^(?:方案|选项|做法|办法|思路|路径)\s*[A-Z0-9一二三四五六七八九]\s*[：:]\s*/, '').trim();
+      left = stripPlanLabel(left);
+      right = stripPlanLabel(right);
       // A separator left dangling by the split and a bare modal in front of a label are
       // punctuation and grammar, not part of the option (要 A 还是 B / 先改代码；还是…).
       const tidy = text => text.replace(/[，,；;、]\s*$/, '').trim()
@@ -386,7 +393,7 @@ window.__ModuleLoader__.load({
       // (改…, 按…), so 改单模型重跑还是按原方式重试 is a supplied pair.
       const short = text => Boolean(text) && text.length <= 24 && !/[？?。！!]|哪个|哪一|哪条|哪项/.test(text);
       if (!ACTION.test(left) && !isActionOption(left) && !output && !(addressed && short(left) && short(right))) return [];
-      const values = [left, right].map(text => trimWrappedQuotes(String(text).replace(/[，,]?\s*(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/, '').trim()));
+      const values = [left, right].map(text => trimWrappedQuotes(String(text).replace(/[，,]?\s*(?:由)?(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[？?]?\s*$/, '').trim()));
       return validChoices(values) ? values : [];
     }
     function isListChoiceRequest(question) {
@@ -619,7 +626,7 @@ window.__ModuleLoader__.load({
       // "两条路，回 1 或 2 告诉我："; the clause is stripped so the card still names the
       // choice instead of repeating the instruction.
       const paragraph = (scan.raw.slice(0, group.span.start).replace(/\s+$/, '').split(/\n\s*\n/).at(-1) || '').replace(/^\s+/, '');
-      const headerLine = (paragraph.split('\n').map(text => text.trim()).filter(Boolean).at(-1) || '');
+      const headerLine = choiceDisplay(paragraph.split('\n').map(text => text.trim()).filter(Boolean).at(-1) || '');
       const before = parseInstructionLine(headerLine, markers);
       // A header instruction that names other labels contradicts the list, exactly as a
       // trailing one does; neither may fall back to the item bodies.
@@ -787,6 +794,27 @@ window.__ModuleLoader__.load({
       });
     }
     function emptyChoiceBridge(value) { return /^\s*(?:(?:可选(?:的)?(?:处理)?(?:方式|选项|路径|方案)?|回答选项|选择项)\s*[:：]\s*)?$/.test(value); }
+    // A list header may be introduced by prose on the same line ("我整理了一下，给你
+    // 两个选项：") or carry a filler noun ("这里有两个选项："). The statement form
+    // ("下列两条路都能走通：") still has to fail, so the clause must end on the
+    // counted noun itself rather than on a predicate about it.
+    function declaredHeaderText(value) {
+      const flat = String(value || '').replace(/\s+/g, ' ').trim();
+      let head = flat.split(/[。！？；;\n]/).map(text => text.trim()).filter(Boolean).at(-1) || '';
+      const strip = text => text
+        .replace(/^(?:我)?(?:整理了一下|看了一下|想了下)?\s*[，,]\s*/, '')
+        .replace(/^(?:这里|下面|这样|那么|我)\s*/, '')
+        .replace(/^(?:有|给你|给|列出|给出|提供)\s*/, '');
+      for (let steps = 0; steps < 3; steps += 1) {
+        const next = strip(head);
+        if (next === head) break;
+        head = next;
+      }
+      return /^(?:(?:两|三|四|五|几)(?:条|个|种|项)(?:选项|方案|做法|办法|思路|路径|路)?|两条路|两个选项)(?:如下|如下所示|以下)?\s*[：:]$/.test(head)
+        || /^(?:二|两|三|四|五|六|七|八|九|几)选一\s*[：:]$/.test(head)
+        || /^(?:可选项|可选方案|备选方案|候选方案|选项)(?:如下|如下所示|以下)?\s*[：:]$/.test(head)
+        || /^(?:下列|以下)(?:(?:两|三|四|五|几)(?:条|个|种|项|个选项)?|两条路|两个选项|三个方案)?\s*(?:任选|任意选)一条\s*[：:]$/.test(head);
+    }
     function choiceRequest(owner, group, candidates) {
       return {index:owner.span.start,parsed:{question:owner.question,candidates,prompt:true,origin:'explicit-options'},request:{intent:owner,group,span:{start:Math.min(owner.span.start,group.span.start),end:Math.max(owner.span.end,group.span.end)},barriers:[]}};
     }
@@ -873,12 +901,11 @@ window.__ModuleLoader__.load({
         const precedingParagraph=precedingText.split(/\n\s*\n/).at(-1) || '';
         const precedingLine=precedingParagraph.split('\n').map(text=>text.trim()).filter(Boolean).at(-1) || '';
         const precedingInstruction=parseInstructionLine(precedingLine, group.items.map(item=>item.marker));
-        const explicitHeader = (
-          /(?:两|三|四|五|几)(?:条|个|种|项|个选项)|两条路|两个选项|下列|以下|任选|可选|备选/.test(precedingParagraph)
-          && (/[：:]$/.test(precedingParagraph) || precedingInstruction)
+        const normalizedHeader = choiceDisplay(precedingParagraph).trim();
+        const declaredHeader = declaredHeaderText(normalizedHeader);
+        const explicitHeader = declaredHeader
           || precedingInstruction
-          || /^(?:这样|这么办|那就这样|就这么办|选一个|挑一个|你选一个|你挑一个|请你选|请你定|你来定|你自己定)[吧啊了]?\s*[：:]$/.test(precedingParagraph)
-        );
+          || /^(?:这样|这么办|那就这样|就这么办|选一个|挑一个|你选一个|你挑一个|请你选|请你定|你来定|你自己定)[吧啊了]?\s*[：:]$/.test(normalizedHeader);
         if (!owner && (!scan.masked.slice(group.span.end).trim() || explicitHeader)) {
           const above = scan.masked.slice(0, group.span.start).replace(/\s+$/, '');
           const segment = above.split(/\n\s*\n/).at(-1) ?? '';
@@ -886,20 +913,22 @@ window.__ModuleLoader__.load({
           const at = { start: Math.max(0, above.length - segment.length), end: group.span.start };
           // A header line names its own items without a question (两条：／下列两条任选一条：
           // ／两条路：). A sequential header (按顺序／依次／步骤) lists steps, not branches.
-          const countHeader = /(?:两|三|四|五|几)(?:条|个|种|项|个选项)|两条路|两个选项|下列|以下|任选|可选|备选/.test(paragraph);
+          const normalizedParagraph = choiceDisplay(paragraph).trim();
+          const countHeader = declaredHeaderText(normalizedParagraph);
           // An offer line (这样吧：／选一个吧：) heads the options it introduces; the items
           // below still have to prove their own intent.
-          const offerHeader = /^(?:这样|这么办|那就这样|就这么办|选一个|挑一个|你选一个|你挑一个|请你选|请你定|你来定|你自己定)[吧啊了]?\s*[：:]$/.test(paragraph);
+          const offerHeader = /^(?:这样|这么办|那就这样|就这么办|选一个|挑一个|你选一个|你挑一个|请你选|请你定|你来定|你自己定)[吧啊了]?\s*[：:]$/.test(normalizedParagraph);
           // Quoted labels are blanked out of scan.masked, so the instruction and its
           // clause are read from the raw header line, exactly as replyInstruction does.
           const rawLine = (scan.raw.slice(0, group.span.start).replace(/\s+$/, '').split(/\n\s*\n/).at(-1) || '')
             .split('\n').map(text => text.trim()).filter(Boolean).at(-1) || '';
-          const headerInstruction = parseInstructionLine(rawLine, group.items.map(item => item.marker));
-          const headerQuestion = headerInstruction && typeof headerInstruction === 'object' && /[：:]$/.test(paragraph)
-            ? choiceDisplay(instructionClause(rawLine)).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, '')
+          const normalizedLine = choiceDisplay(rawLine);
+          const headerInstruction = parseInstructionLine(normalizedLine, group.items.map(item => item.marker));
+          const headerQuestion = headerInstruction && typeof headerInstruction === 'object' && /[：:]$/.test(normalizedParagraph)
+            ? instructionClause(normalizedLine).replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, '')
             : '';
-          const header = paragraph && /[：:]$/.test(paragraph) && (countHeader || offerHeader || headerQuestion)
-            && !/(?:按顺序|依次|顺序执行|步骤|流程|清单)/.test(paragraph) && !isInformationQuestion(paragraph);
+          const header = paragraph && /[：:]$/.test(normalizedParagraph) && (countHeader || offerHeader || headerQuestion)
+            && !/(?:按顺序|依次|顺序执行|步骤|流程|清单)/.test(normalizedParagraph) && !isInformationQuestion(normalizedParagraph);
           // A bare letter list answers the question above it; letters are the strongest
           // marker of a labelled answer, so no separate instruction is needed. Its cap
           // stays at three, and the answer text still has to be present.
@@ -1101,7 +1130,12 @@ window.__ModuleLoader__.load({
       const last = paragraphs.at(-1);
       if (!last) return null;
       const single = last.replace(/\s*\n\s*/g, ' ').trim();
-      const candidates = frameChoices(single);
+      const readable = choiceDisplay(single);
+      // A short action pair joined by 还是 is explicit even without a question
+      // mark. Do not promote arbitrary comma-separated prose into an option set.
+      const closedHandoff = /(?:由)?(?:你|您)(?:来)?(?:挑|定|选|决定)(?:一个|一下)?[。.]?$/.test(readable);
+      const candidates = frameChoices(readable)
+        || (closedHandoff && /[，,]\s*还是\s*/.test(readable) ? naturalChoices(readable) : null);
       return candidates && candidates.length
         ? { question: single, candidates, prompt: true, origin: 'explicit-options' }
         : null;

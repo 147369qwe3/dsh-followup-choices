@@ -832,3 +832,39 @@ test('disk numeric policy preserves every exact draft and rejects mixed unknown 
   }
   console.log('NUMERIC POLICY REPAIR DISK '+JSON.stringify({positive,negative,inserted,FN:0,FP:0,semanticDamage:0}));
 });
+
+test('disk bundle covers G10/G13 and header-boundary regressions with draft-only insertion', () => {
+  const positive = [
+    ['**方案 A：**先改解析器\n**方案 B：**先补回归', '**方案 A：**先改解析器 **方案 B：**先补回归', ['先改解析器', '先补回归']],
+    ['先改解析器，还是先补回归，但这次由你定。', '先改解析器，还是先补回归，但这次由你定。', ['先改解析器', '先补回归']],
+    ['**方案 A：**先改解析器，还是**方案 B：**先补回归，但这次由你定。', '**方案 A：**先改解析器，还是**方案 B：**先补回归，但这次由你定。', ['先改解析器', '先补回归']],
+    ['两条路，麻烦你选 1 或 2：\n\n1. 先改解析器\n\n2. 先补回归\n\n补充说明：预计各需一轮。', '两条路', ['1', '2']],
+    ['可选方案：\n\n1. 先改解析器\n\n2. 先补回归\n\n补充说明：两条都能回滚。', '可选方案：', ['1', '2']],
+    ['下列两条任选一条：\n\n1. 先改解析器\n\n2. 先补回归\n\n以上。', '下列两条任选一条：', ['先改解析器', '先补回归']],
+    ['**两条路，麻烦你选 1 或 2：**\n\n1. **先改解析器**：说明。\n\n2. **先补回归**：说明。', '两条路', ['1', '2']],
+  ];
+  for (const [text, question, expected] of positive) {
+    const { plugin, render } = loadClient(), { Component } = applyClient(plugin), scenario = propsFor(text);
+    const view = render(Component, scenario.props), buttons = elements(view, 'button');
+    assert.equal(elements(view, 'p')[1]?.children[0], question, text);
+    assert.equal(elements(view, 'section')[0]?.props['data-origin'], 'explicit-options', text);
+    assert.deepEqual(buttons.map(button => button.children[0]), expected, text);
+    assert.deepEqual(scenario.calls, [], 'render must not mutate or send');
+    buttons.forEach((button, index) => {
+      button.props.onClick();
+      assert.deepEqual(scenario.calls.slice(index * 2), ['capture', ['insertText', expected[index], { start: 2, end: 2, revision: 3 }]], text);
+    });
+  }
+  for (const text of [
+    '**方案 A：**成本低\n**方案 B：**风险更小',
+    '先改解析器，还是先补回归',
+    '红色，还是蓝色，分别代表什么含义',
+    '**方案 A：**成本低，还是**方案 B：**风险更小，分别代表什么含义',
+    '下列两条路都能走通：\n\n1. 先改解析器\n\n2. 先补回归\n\n以上。',
+    '**执行报告：**\n\n1. 已改解析器\n\n2. 已补回归',
+  ]) {
+    const { plugin, render } = loadClient(), { Component } = applyClient(plugin), scenario = propsFor(text);
+    assert.equal(render(Component, scenario.props), null, text);
+    assert.deepEqual(scenario.calls, [], 'negative render must not insert or send');
+  }
+});

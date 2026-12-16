@@ -1189,3 +1189,79 @@ test('report sections, mismatched markers and quoted blocks never open a card', 
   assert.deepEqual(parse('A. 先改代码\nB. 先补测试\n\n这两条你挑。')?.candidates ?? [], []);
   assert.deepEqual(parse('文件是否存在？\n\n- 是\n- 否')?.candidates ?? [], []);
 });
+
+test('G10/G13 and rev2 parser boundaries require actionable choices and preserve selected headers', () => {
+  const expected = (question, candidates) => ({ question, candidates, prompt: true, origin: 'explicit-options' });
+  for (const [text, result] of [
+    [
+      '**方案 A：**先改解析器\n**方案 B：**先补回归',
+      expected('**方案 A：**先改解析器 **方案 B：**先补回归', ['先改解析器', '先补回归']),
+    ],
+    [
+      '先改解析器，还是先补回归，但这次由你定。',
+      expected('先改解析器，还是先补回归，但这次由你定。', ['先改解析器', '先补回归']),
+    ],
+    [
+      '**方案 A：**先改解析器，还是**方案 B：**先补回归，但这次由你定。',
+      expected('**方案 A：**先改解析器，还是**方案 B：**先补回归，但这次由你定。', ['先改解析器', '先补回归']),
+    ],
+    [
+      '两条路，麻烦你选 1 或 2：\n\n1. 先改解析器\n\n2. 先补回归\n\n补充说明：预计各需一轮。',
+      expected('两条路', ['1', '2']),
+    ],
+    [
+      '可选方案：\n\n1. 先改解析器\n\n2. 先补回归\n\n补充说明：两条都能回滚。',
+      expected('可选方案：', ['1', '2']),
+    ],
+    [
+      '下列两条任选一条：\n\n1. 先改解析器\n\n2. 先补回归\n\n以上。',
+      expected('下列两条任选一条：', ['先改解析器', '先补回归']),
+    ],
+    [
+      '**两条路，麻烦你选 1 或 2：**\n\n1. **先改解析器**：说明。\n\n2. **先补回归**：说明。',
+      expected('两条路', ['1', '2']),
+    ],
+  ]) assert.deepEqual(parse(text), result, text);
+
+  for (const text of [
+    '**方案 A：**成本低\n**方案 B：**风险更小',
+    '先改解析器，还是先补回归', // Without a closing question or hand-back, this is not a request.
+    '红色，还是蓝色，分别代表什么含义',
+    '**方案 A：**成本低，还是**方案 B：**风险更小，分别代表什么含义',
+    '下列两条路都能走通：\n\n1. 先改解析器\n\n2. 先补回归\n\n以上。',
+    '**执行报告：**\n\n1. 已改解析器\n\n2. 已补回归',
+  ]) assert.equal(parse(text), null, text);
+});
+
+test('header prose prefixes and the 由 hand-back keep their full drafts', () => {
+  const expected = (question, candidates) => ({ question, candidates, prompt: true, origin: 'explicit-options' });
+  // Prose before the counted noun used to fall through the anchored header test,
+  // which turned these previously supported lists back into plain numbered prose.
+  for (const [text, result] of [
+    [
+      '我整理了一下，给你两个选项：\n1. 先改代码\n2. 先写文档',
+      expected('我整理了一下，给你两个选项：', ['先改代码', '先写文档']),
+    ],
+    [
+      '这里有两个选项：\n1. 先改代码\n2. 先写文档',
+      expected('这里有两个选项：', ['先改代码', '先写文档']),
+    ],
+    [
+      '下面给你两个方案：\n1. 先改代码\n2. 先写文档',
+      expected('下面给你两个方案：', ['先改代码', '先写文档']),
+    ],
+    // A hand-back fronted by 由 is still grammar, not part of the second option:
+    // the draft never keeps a dangling 「，由」.
+    [
+      '先改代码，还是先写文档，由你来定',
+      expected('先改代码，还是先写文档，由你来定', ['先改代码', '先写文档']),
+    ],
+  ]) assert.deepEqual(parse(text), result, text);
+
+  // The statement form still has to fail even though it counts the same roads.
+  for (const text of [
+    '下列两条路都能走通：\n1. 先改代码\n2. 先写文档\n\n以上。',
+    '以下三个选项：\n1. 先改代码\n2. 先写文档\n3. 先补测试',
+    '先改代码，还是先写文档',
+  ]) assert.equal(parse(text), null, text);
+});
